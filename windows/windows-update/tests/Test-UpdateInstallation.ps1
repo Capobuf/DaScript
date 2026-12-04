@@ -8,12 +8,15 @@ $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-$names = @('Get-Candidates','Get-UpdateId','Test-FeatureUpgrade','Add-Skipped',
+$names = @('Get-Candidates','Get-UpdateId','Test-FeatureUpgrade','Get-UpdateCategory','Add-Skipped',
     'Install-Batch','Invoke-WuaOperation','Wait-WuaJob','Format-HResult',
-    'Get-Failure','Add-Failure','Resolve-Failure','Reset-WuaProgress')
+    'Get-Failure','Add-Failure','Resolve-Failure')
 foreach ($node in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
     if ($node.Name -in $names) { . ([scriptblock]::Create($node.Extent.Text)) }
 }
+$script:MaxAttempts = 3
+$script:OperationTimeoutMinutes = 180
+$script:StopPath = Join-Path ([IO.Path]::GetTempPath()) ('DaScript-missing-' + [Guid]::NewGuid().ToString('N'))
 $script:checks = 0
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -22,11 +25,12 @@ function Assert-True {
 }
 function Save-State { param($State) }
 function Set-Phase { param($State, $Phase, $Message) }
-function Get-BootId { return 'event12:1:100' }
+function Get-BootId { return 'cimboot:100' }
 function Initialize-WuaCallback { }
 function Test-StopRequested { param($State) return $false }
-function Test-UpdateRebootPending { return $false }
-function Schedule-Reboot { throw 'Unexpected reboot request.' }
+function Test-RebootRequired { return $false }
+function Request-Restart { throw 'Unexpected reboot request.' }
+function Finish-Run { throw 'Unexpected end of run.' }
 function Write-Log {
     param($Message, $Level='INFO')
     $script:log.Add([pscustomobject]@{Message=$Message; Level=$Level})
@@ -54,9 +58,9 @@ function New-TestState {
     $script:downloaded = @()
     $script:attempted = @()
     return [pscustomobject]@{
-        IncludeDrivers=$true; IncludeOptional=$true; IncludeFeatureUpgrades=$false
-        MaxAttempts=3; Failures=@(); Skipped=@(); Installed=@()
-        ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0; ProgressPercent=-1
+        Categories=@('Ordinary', 'Optional', 'Drivers', 'Firmware'); StartedUtc=[DateTime]::UtcNow.ToString('o')
+        Failures=@(); Skipped=@(); Installed=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='NotRequested'
+        ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0; Progress=$null; Phase=''; Message=''
     }
 }
 
@@ -94,7 +98,7 @@ $script:installer | Add-Member ScriptMethod EndInstall {
 $session = [pscustomobject]@{}
 $session | Add-Member ScriptMethod CreateUpdateDownloader { return $script:downloader }
 $session | Add-Member ScriptMethod CreateUpdateInstaller { return $script:installer }
-$platform = [pscustomobject]@{IsWindows10=$false}
+$platform = [pscustomobject]@{IsServer=$false; IsWindows10=$false; IsWindows11=$true}
 
 $state = New-TestState
 $driver = New-TestUpdate 'Realtek Semiconductor Corp. Driver Update (1030.52.1216.2025)' $true
@@ -106,14 +110,14 @@ Assert-True ($script:downloaded.Count -eq 2 -and $script:downloaded[0] -eq $driv
 Assert-True ($script:attempted.Count -eq 2 -and $script:attempted[0] -eq $driver) 'Flagged update did not reach BeginInstall.'
 Assert-True ($driver.EulaAccepted -and $driver.IsDownloaded) 'Flagged update bypassed normal preparation.'
 Assert-True ($succeeded -and $state.Installed.Count -eq 2 -and $state.Failures.Count -eq 0 -and $state.Skipped.Count -eq 0) 'Successful flagged update was not completed normally.'
-$notice = @($script:log | Where-Object { $_.Message -like 'Update may require interactive input*' })
+$notice = @($script:log | Where-Object { $_.Message -like 'Potrebbe richiedere input*' })
 Assert-True ($notice.Count -eq 1 -and $notice[0].Level -eq 'INFO') 'Possible interaction was not purely informational.'
 Assert-True (-not $state.ActiveOperation -and $script:job.Cleanups -eq 2) 'Asynchronous operations were not finalized.'
 
 $cases = @(
-    @{Code=4; HR=0x8024200A; Diagnostic='*WU_E_UH_CANREQUIREINPUT: Manual intervention required*'}
-    @{Code=4; HR=0x80240020; Diagnostic='*WU_E_NO_INTERACTIVE_USER: Manual intervention required*'}
-    @{Code=4; HR=0x80242004; Diagnostic='*WU_E_UH_DOESNOTSUPPORTACTION:*operator review required*'}
+    @{Code=4; HR=0x8024200A; Diagnostic='*WU_E_UH_CANREQUIREINPUT: intervento manuale necessario*'}
+    @{Code=4; HR=0x80240020; Diagnostic='*WU_E_NO_INTERACTIVE_USER: intervento manuale necessario*'}
+    @{Code=4; HR=0x80242004; Diagnostic='*WU_E_UH_DOESNOTSUPPORTACTION:*verifica dell''operatore*'}
 )
 foreach ($code in @(0,1,3,4,5)) {
     $cases += @{Code=$code; HR=0x80004005; Diagnostic='Result=*; HRESULT=0x80004005'}
@@ -130,7 +134,7 @@ foreach ($case in $cases) {
     $failure = $state.Failures[0]
     Assert-True ($failure.Reason -like $case.Diagnostic -and $failure.Reason.Contains("Result=$($case.Code); HRESULT=$(Format-HResult $case.HR)")) 'Actual result or diagnostic was lost.'
     if ($case.HR -eq 0x80004005) {
-        Assert-True ($failure.Reason -notlike '*Manual intervention*') 'Metadata falsely classified a generic failure as an interaction requirement.'
+        Assert-True ($failure.Reason -notlike '*intervento manuale*') 'Metadata falsely classified a generic failure as an interaction requirement.'
     }
     Assert-True ($failure.Stage -eq 'Install' -and $failure.Attempts -eq 1 -and -not $failure.Resolved) 'Existing failure bookkeeping changed.'
     $failed.TestResult = [pscustomobject]@{ResultCode=2; HResult=0}

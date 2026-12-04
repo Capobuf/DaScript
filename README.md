@@ -1,12 +1,6 @@
 # DaScript
 
-Per rivedere l'interfaccia dello script di aggiornamento, senza avviare aggiornamenti o riavvii, aprire [Anteprima.bat](windows/windows-update/Anteprima.bat) oppure eseguire dalla radice del repository:
-
-```powershell
-.\windows\windows-update\Anteprima.bat
-```
-
-La finestra consente di navigare tra le schermate con dati dimostrativi. Vedere [anteprima e avvio operativo](windows/windows-update/README.md).
+Raccolta di script per **MSP, sysadmin e assistenza IT su Windows**. Obiettivo: automatizzare operazioni ricorrenti senza aggiungere complessità inutile.
 
 ## Avvio rapido — aggiornamenti Windows
 
@@ -16,23 +10,24 @@ Aprire **Windows PowerShell 5.1 come amministratore** ed eseguire:
 irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-update/bootstrap.ps1' | iex
 ```
 
-Il comando scarica a ogni avvio l'**ultima versione pubblicata su `main`**, senza dover aggiornare l'URL. Installa aggiornamenti e può riavviare automaticamente il PC: salvare il lavoro prima di avviarlo. Su Windows Server chiede il consenso iniziale ai riavvii automatici: solo `s` autorizza l'avvio; Invio o qualsiasi altra risposta lo annullano. Vedere [opzioni, prerequisiti e rischi](windows/windows-update/README.md).
-
-Raccolta di script PowerShell per **MSP, sysadmin e assistenza IT su Windows**. Obiettivo: automatizzare operazioni ricorrenti senza aggiungere complessità inutile.
-
-Dopo l'avvio riuscito con il comando sopra, la sessione PowerShell interattiva si chiude e resta il monitor. In caso di errore la sessione resta aperta. Il bootstrap accetta `-KeepConsole` per mantenerla aperta; con `-NoMonitor` non richiede la chiusura.
+Si sceglie subito quali categorie installare (ordinari, facoltativi, driver, firmware, feature update, Windows 11 su Windows 10); Invio avvia aggiornamenti con **riavvii automatici e chiusura forzata delle applicazioni**: salvare il lavoro prima. Su Windows Server serve il consenso esplicito nella stessa schermata. Al termine il riepilogo resta in console e non rimane nulla di DaScript sul sistema. Anteprima senza modifiche: aggiungere `-Preview` (vedere [opzioni, prerequisiti e rischi](windows/windows-update/README.md)).
 
 ## Script
 
 | Script | Funzione | Stato |
 | --- | --- | --- |
-| [Aggiornamenti Windows](windows/windows-update/README.md) | Cerca, installa e verifica aggiornamenti Windows; gestisce riavvii e ripresa automatica | Prima versione |
+| [Aggiornamenti Windows](windows/windows-update/README.md) | Installa gli aggiornamenti Windows per categoria; gestisce riavvii, ripresa e pulizia | v2 in sviluppo |
 
 ## Piattaforme
 
-Gli script sono progettati considerando Windows 10, Windows 11 e Windows Server dal 2019 con Desktop Experience, incluse varianti Enterprise, LTSC e IoT Enterprise. Server Core è escluso dal supporto. La compatibilità viene valutata attraverso documentazione Microsoft e controlli delle funzionalità disponibili; eventuali limitazioni specifiche sono riportate nel README dello script.
+Gli script sono progettati considerando Windows 10, Windows 11 e Windows Server, incluse varianti Enterprise, LTSC e IoT Enterprise e, dove non serve una GUI, Server Core. La compatibilità viene valutata attraverso documentazione Microsoft e controlli delle funzionalità disponibili; eventuali limitazioni specifiche sono riportate nel README dello script.
 
-Le operazioni sensibili, in particolare i riavvii dei server, possono richiedere opzioni esplicite.
+Le operazioni sensibili, in particolare i riavvii dei server, richiedono un consenso esplicito.
+
+## Struttura
+
+- `windows/<script>/`: uno script per cartella, con README.
+- `ui/`: pochi componenti comuni (tema, logo, checklist, barra, footer) per le interfacce console in Go con [Bubble Tea](https://github.com/charmbracelet/bubbletea); la logica operativa resta in PowerShell.
 
 ## Regole di sviluppo
 

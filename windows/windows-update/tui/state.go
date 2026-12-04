@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+// wuState mirrors the state.json written by WindowsUpdate.ps1 (Save-State). Read-only here.
+type wuState struct {
+	Status                 string
+	Phase                  string
+	Message                string
+	UpdatedUtc             string
+	StartedUtc             string
+	Host                   string
+	PlatformCaption        string
+	PlatformVersion        string
+	Categories             []string
+	Scans                  int
+	Reboots                int
+	MaxReboots             int
+	ActiveOperation        string
+	Progress               *wuProgress
+	Windows11UpgradeStatus string
+	Installed              []wuItem
+	Skipped                []wuItem
+	Failures               []wuItem
+	Events                 []wuEvent
+	LastError              string
+}
+
+type wuProgress struct {
+	Index         *int
+	Count         int
+	Title         string
+	BatchPercent  *float64
+	UpdatePercent *float64
+}
+
+type wuItem struct {
+	Id, Title, Reason, Stage string
+	Attempts                 int
+	Resolved                 bool
+}
+
+type wuEvent struct {
+	Time, Level, Message string
+}
+
+var terminalStates = map[string]bool{
+	"Completed": true, "CompletedWithExclusions": true, "CompletedWithErrors": true, "Blocked": true, "Stopped": true,
+}
+
+func (s *wuState) openFailures() []wuItem {
+	var open []wuItem
+	for _, f := range s.Failures {
+		if !f.Resolved {
+			open = append(open, f)
+		}
+	}
+	return open
+}
+
+func parseTime(s string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	return t, err == nil
+}
+
+// readState opens the file with FILE_SHARE_DELETE so the worker's atomic
+// File.Replace never fails because the monitor is reading.
+func readState(path string) (*wuState, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(h), path)
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	var st wuState
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}

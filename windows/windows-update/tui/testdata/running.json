@@ -1,0 +1,77 @@
+{
+    "Version":  6,
+    "RunId":  "eaee211813674ff1a807a5d2e950ec9d",
+    "Status":  "Running",
+    "Phase":  "Install",
+    "Message":  "In attesa del worker.",
+    "UpdatedUtc":  "2026-12-04T08:31:17.0794936Z",
+    "StartedUtc":  "2026-12-04T08:31:16.9535807Z",
+    "Host":  "PC-TEST",
+    "PlatformCaption":  "Windows 11 Pro",
+    "PlatformVersion":  "10.0.26100",
+    "IsServer":  false,
+    "AllowServerReboot":  false,
+    "Categories":  [
+                       "Ordinary"
+                   ],
+    "MaxReboots":  8,
+    "Scans":  1,
+    "EmptyScans":  0,
+    "Reboots":  0,
+    "RebootBootId":  "",
+    "RebootRequestedUtc":  "",
+    "RebootCommitted":  false,
+    "ConsecutiveErrors":  0,
+    "LastError":  "",
+    "ActiveOperation":  "Install",
+    "OperationBootId":  "",
+    "OperationStartedUtc":  "",
+    "OperationProcessId":  0,
+    "Progress":  {
+                     "Operation":  "Install",
+                     "Index":  1,
+                     "Count":  3,
+                     "Title":  "Update 1",
+                     "BatchPercent":  45,
+                     "UpdatePercent":  30
+                 },
+    "Windows11UpgradeOffered":  false,
+    "Windows11UpgradeStatus":  "NotRequested",
+    "Installed":  [
+                      {
+                          "Id":  "a:1",
+                          "Title":  "Aggiornamento A"
+                      }
+                  ],
+    "Skipped":  [
+                    {
+                        "Id":  "b:1",
+                        "Title":  "Driver beta",
+                        "Reason":  "Versione beta esclusa"
+                    }
+                ],
+    "Failures":  [
+                     {
+                         "Id":  "c:1",
+                         "Title":  "Aggiornamento C",
+                         "Stage":  "Install",
+                         "Reason":  "Result=4; HRESULT=0x80070643",
+                         "Attempts":  1,
+                         "Resolved":  false
+                     }
+                 ],
+    "Events":  [
+                   {
+                       "Time":  "2026-12-04T08:31:16.9968288Z",
+                       "Level":  "INFO",
+                       "Message":  "Avvio: test"
+                   },
+                   {
+                       "Time":  "2026-12-04T08:31:17.0108273Z",
+                       "Level":  "ERROR",
+                       "Message":  "Install: Aggiornamento C: Result=4; HRESULT=0x80070643"
+                   }
+               ],
+    "ParentCreated":  false,
+    "CleanupError":  ""
+}

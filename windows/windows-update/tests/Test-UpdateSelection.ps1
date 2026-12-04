@@ -2,22 +2,22 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Load only selection functions; never execute the script's Start/Worker entry points.
+# Load only platform/category functions; never execute the script's entry points.
 $source = Join-Path $PSScriptRoot '..\WindowsUpdate.ps1'
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-$names = @('Get-SupportedPlatform', 'Get-Windows11UpgradeChoice', 'Initialize-Windows11UpgradeState',
-    'Get-UpdateId', 'Test-FeatureUpgrade', 'Get-Candidates', 'Add-Skipped', 'Get-Failure')
+$names = @('Get-SupportedPlatform', 'Get-CategoryChoice', 'Resolve-Categories', 'Get-UpdateId', 'Test-FeatureUpgrade',
+    'Get-UpdateCategory', 'Get-Candidates', 'Add-Skipped', 'Get-Failure')
 foreach ($node in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
     if ($node.Name -in $names) { . ([scriptblock]::Create($node.Extent.Text)) }
 }
+$script:AllCategories = @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
+$script:MaxAttempts = 3
 
-# Substitute only OS reads and persistence. Updates below are synthetic WUA metadata.
+# Substitute only the OS read. Updates below are synthetic WUA metadata.
 function Get-CimInstance { param($ClassName) return $script:testOS }
-function Get-ItemPropertyValue { param($LiteralPath, $Name) return $script:installationType }
-function Save-State { param($State) }
 $script:checks = 0
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -34,107 +34,122 @@ function Assert-Throws {
     throw ('Expected rejection: ' + $Expected)
 }
 
-$script:testOS = [pscustomobject]@{ProductType=1; Version='10.0.19045'; Caption='Localized client name'}
+# Platforms: ProductType decides client/server, build decides Windows 10/11; edition names are not used.
+$script:testOS = [pscustomobject]@{ ProductType=1; Version='10.0.19045'; Caption='Microsoft Windows 10 Enterprise LTSC' }
 $win10 = Get-SupportedPlatform
-Assert-True ($win10.IsWindows10 -and -not $win10.IsWindows11) 'Windows 10 detection failed.'
-$script:testOS.Version = '10.0.22000'
+Assert-True ($win10.IsWindows10 -and -not $win10.IsWindows11 -and -not $win10.IsServer) 'Windows 10 detection failed.'
+Assert-True ($win10.Caption -eq 'Windows 10 Enterprise LTSC') 'Caption prefix not removed.'
+$script:testOS = [pscustomobject]@{ ProductType=1; Version='10.0.26100'; Caption='Windows 11 IoT Enterprise' }
 $win11 = Get-SupportedPlatform
 Assert-True ($win11.IsWindows11 -and -not $win11.IsWindows10) 'Windows 11 detection failed.'
-$script:testOS.ProductType = 3
-$script:installationType = 'Server'
-foreach ($version in @('10.0.17763', '10.0.20348', '10.0.26100')) {
-    $script:testOS.Version = $version
+foreach ($case in @(@{ Type=3; Version='10.0.14393' }, @{ Type=2; Version='10.0.17763' }, @{ Type=3; Version='10.0.26100' })) {
+    $script:testOS = [pscustomobject]@{ ProductType=$case.Type; Version=$case.Version; Caption='Server' }
     $server = Get-SupportedPlatform
     Assert-True ($server.IsServer -and -not $server.IsWindows10 -and -not $server.IsWindows11) 'Server detection failed.'
 }
-$script:installationType = 'Server Core'
-Assert-Throws { Get-SupportedPlatform } '*Server Core is not supported*'
-$script:installationType = ''
-Assert-Throws { Get-SupportedPlatform } '*unrecognized server installation type*'
-$script:installationType = 'Server'
-$script:testOS.Version = '10.0.14393'
-Assert-Throws { Get-SupportedPlatform } '*Server 2019*'
-Assert-True (Get-Windows11UpgradeChoice $win10 'Allow') 'Explicit upgrade consent was lost.'
-Assert-True (-not (Get-Windows11UpgradeChoice $win10 'Skip')) 'Skip authorized an upgrade.'
-Assert-True (-not (Get-Windows11UpgradeChoice $win11 'Ask')) 'Windows 11 must not prompt.'
-Assert-True (-not (Get-Windows11UpgradeChoice $server 'Ask')) 'Server must not prompt.'
-Assert-Throws { Get-Windows11UpgradeChoice $win11 'Allow' } '*only available*'
-Assert-Throws { Get-Windows11UpgradeChoice $server 'Allow' } '*only available*'
+$script:testOS = [pscustomobject]@{ ProductType=3; Version='10.0.10240'; Caption='Server' }
+Assert-Throws { Get-SupportedPlatform } '*Server 2016*'
+$script:testOS = [pscustomobject]@{ ProductType=1; Version='6.3.9600'; Caption='Windows 8.1' }
+Assert-Throws { Get-SupportedPlatform } '*Windows 10*'
+$script:testOS = [pscustomobject]@{ ProductType=0; Version='10.0.19045'; Caption='?' }
+Assert-Throws { Get-SupportedPlatform } '*client o server*'
 
-function New-TestState {
-    $state = [pscustomobject]@{
-        IncludeDrivers=$false; IncludeOptional=$false; IncludeFeatureUpgrades=$false
-        MaxAttempts=3; Failures=@(); Skipped=@()
-    }
-    Initialize-Windows11UpgradeState $state
-    return $state
-}
+# Applicable categories and defaults; Server never offers feature upgrades.
+Assert-True (((Get-CategoryChoice $win10).Available -join ',') -eq 'Ordinary,Optional,Drivers,Firmware,FeatureUpdate,Windows11') 'Windows 10 categories.'
+Assert-True (((Get-CategoryChoice $win10).Default -join ',') -eq 'Ordinary,Optional,Drivers,Firmware,FeatureUpdate') 'Windows 11 upgrade must be off by default.'
+Assert-True ('Windows11' -notin (Get-CategoryChoice $win11).Available) 'Windows 11 upgrade offered on Windows 11.'
+Assert-True (((Get-CategoryChoice $server).Available -join ',') -eq 'Ordinary,Optional,Drivers,Firmware') 'Server categories.'
+Assert-True (((Get-CategoryChoice $server).Default -join ',') -eq 'Ordinary') 'Server defaults.'
+
+# -Categories through powershell.exe -File arrives as one comma-separated string.
+Assert-True (((Resolve-Categories $win10 @('Ordinary, Drivers,Ordinary')) -join ',') -eq 'Ordinary,Drivers') 'Comma list not split or not deduplicated.'
+Assert-True (((Resolve-Categories $server @('Ordinary', 'FeatureUpdate') 3>$null) -join ',') -eq 'Ordinary') 'Non-applicable category was not ignored.'
+Assert-Throws { Resolve-Categories $win10 @('Ordinario') } '*Categoria sconosciuta*'
+Assert-Throws { Resolve-Categories $server @('Windows11') 3>$null } '*Nessuna categoria*'
+
+$upgradeCategory = [pscustomobject]@{ CategoryID='3689bdc8-b205-4af4-8d4a-a63924c5e9d5' }
 function New-TestUpdate {
-    param([string]$Title, [bool]$Upgrade = $true)
-    return [pscustomobject]@{
-        Identity=[pscustomobject]@{UpdateID=$Title; RevisionNumber=1}
-        Title=$Title; Type=1; IsBeta=$false; BrowseOnly=$true
-        Categories=@($(if ($Upgrade) { [pscustomobject]@{CategoryID='3689bdc8-b205-4af4-8d4a-a63924c5e9d5'} }))
-        InstallationBehavior=[pscustomobject]@{CanRequestUserInput=$false; Impact=0}
+    param([string]$Title, [int]$Type = 1, [bool]$BrowseOnly = $false, [bool]$Upgrade = $false, [string]$DriverClass = '')
+    $update = [pscustomobject]@{
+        Identity=[pscustomobject]@{ UpdateID=$Title; RevisionNumber=1 }
+        Title=$Title; Type=$Type; IsBeta=$false; BrowseOnly=$BrowseOnly
+        Categories=@($(if ($Upgrade) { $upgradeCategory }))
+        InstallationBehavior=[pscustomobject]@{ CanRequestUserInput=$false; Impact=0 }
     }
+    if ($Type -eq 2) { $update | Add-Member -NotePropertyName DriverClass -NotePropertyValue $DriverClass }
+    return $update
+}
+function New-TestState {
+    param([string[]]$Categories)
+    return [pscustomobject]@{ Categories=$Categories; Failures=@(); Skipped=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='Requested' }
 }
 function Select-TestUpdate {
-    param($State, $Update, $Platform = $win10)
-    $collection = [pscustomobject]@{Entry=$Update; Count=1}
-    $collection | Add-Member -MemberType ScriptMethod -Name Item -Value { param($index) return $this.Entry }
-    return @(Get-Candidates $State ([pscustomobject]@{Updates=$collection}) $Platform)
+    param($State, [object[]]$Updates, $Platform = $win10)
+    $collection = [pscustomobject]@{ Entries=$Updates; Count=$Updates.Count }
+    $collection | Add-Member -MemberType ScriptMethod -Name Item -Value { param($index) return $this.Entries[$index] }
+    return @(Get-Candidates $State ([pscustomobject]@{ Updates=$collection }) $Platform)
 }
 
-$state = New-TestState
-Assert-True (-not $state.Windows11UpgradeRequested) 'Legacy state acquired upgrade consent.'
-$state.IncludeFeatureUpgrades = $true
-$state.IncludeOptional = $true
-$upgrade = New-TestUpdate 'Windows 11, version 25H2'
-Assert-True (@(Select-TestUpdate $state $upgrade).Count -eq 0) 'General upgrade flags bypassed Windows 11 consent.'
-$state = New-TestState
-$state.Windows11UpgradeRequested = $true
-Assert-True (@(Select-TestUpdate $state $upgrade).Count -eq 1) 'An authorized optional Windows 11 upgrade was excluded.'
-Assert-True ($state.Windows11UpgradeOffered -and $state.Windows11UpgradeStatus -eq 'Offered') 'Offer status was not recorded.'
-$state = $state | ConvertTo-Json -Depth 8 | ConvertFrom-Json
-Initialize-Windows11UpgradeState $state
-Assert-True $state.Windows11UpgradeRequested 'Persisted consent was lost on resume.'
-Assert-True (@(Select-TestUpdate $state (New-TestUpdate 'Windows 10, version 22H2')).Count -eq 0) 'Windows 11 consent enabled unrelated feature upgrades.'
-Assert-True (@(Select-TestUpdate $state (New-TestUpdate 'Cumulative Update for Windows 11' $false)).Count -eq 0) 'Product name alone bypassed optional filtering.'
-$state.IncludeFeatureUpgrades = $true
-$state.IncludeOptional = $true
-Assert-True (@(Select-TestUpdate $state (New-TestUpdate 'Unrecognized OS upgrade')).Count -eq 0) 'An unidentified target OS was allowed.'
-$upgrade.IsBeta = $true
-Assert-True (@(Select-TestUpdate $state $upgrade).Count -eq 0) 'Upgrade consent enabled beta content.'
-$upgrade.IsBeta = $false
-$upgrade.InstallationBehavior.CanRequestUserInput = $true
-Assert-True (@(Select-TestUpdate $state $upgrade).Count -eq 1) 'Possible interaction excluded an authorized upgrade.'
-Assert-True ($state.Skipped.Count -eq 0) 'Possible interaction was reported as an exclusion.'
-$upgrade.InstallationBehavior.CanRequestUserInput = $false
-$state.IncludeFeatureUpgrades = $false
-Assert-True (@(Select-TestUpdate $state $upgrade $win11).Count -eq 0) 'Windows 10 consent enabled later Windows 11 feature upgrades.'
-$state = New-TestState
-$state.IncludeDrivers = $true
-$state.IncludeOptional = $true
-$driver = New-TestUpdate 'OEM Firmware' $false
-$driver.Type = 2
-Assert-True (@(Select-TestUpdate $state $driver).Count -eq 1) 'Optional firmware driver was excluded.'
-$driver.Title = 'Realtek Semiconductor Corp. Driver Update (1030.52.1216.2025)'
-$driver.InstallationBehavior.CanRequestUserInput = $true
-foreach ($platform in @($win10, $win11, $server)) {
-    Assert-True (@(Select-TestUpdate $state $driver $platform).Count -eq 1) 'Possible interaction excluded an applicable driver.'
-    Assert-True ($state.Skipped.Count -eq 0 -and $state.Failures.Count -eq 0) 'Possible interaction created an exclusion or failure.'
-}
-$driver.InstallationBehavior.Impact = 2
-Assert-True (@(Select-TestUpdate $state $driver).Count -eq 1) 'Possible interaction excluded an exclusive update.'
-$driver.InstallationBehavior.Impact = 0
-$state.IncludeDrivers = $false
-Assert-True (@(Select-TestUpdate $state $driver).Count -eq 0) 'Explicit driver exclusion was ignored.'
-Assert-True (@($state.Skipped).Count -eq 1) 'Excluded driver was not reported.'
-$emptySearch = [pscustomobject]@{Updates=[pscustomobject]@{Count=0}}
-$null = @(Get-Candidates $state $emptySearch $win11)
-Assert-True (@($state.Skipped).Count -eq 0) 'An offer absent from the latest scan remained excluded in the final result.'
-foreach ($name in @('IncludeDrivers', 'IncludeOptional')) {
-    $parameter = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $name }
-    Assert-True ($parameter.DefaultValue.Extent.Text -eq '$true') ("Default $name must include updates.")
-}
-Write-Output ("PASS: $script:checks checks (synthetic selection/platform cases; no updates or system changes).")
+# One category per update from documented metadata only.
+$cumulative = New-TestUpdate 'Cumulative Update'
+$preview = New-TestUpdate 'Cumulative Update Preview' -BrowseOnly $true
+$driver = New-TestUpdate 'Network driver' -Type 2 -DriverClass 'Net'
+$firmware = New-TestUpdate 'System firmware' -Type 2 -DriverClass 'Firmware'
+$feature10 = New-TestUpdate 'Feature update to Windows 10, version 22H2' -Upgrade $true
+$feature11 = New-TestUpdate 'Windows 11, version 25H2' -Upgrade $true
+$unknown = New-TestUpdate 'Operating system upgrade' -Upgrade $true
+Assert-True ((Get-UpdateCategory $cumulative $win10) -eq 'Ordinary') 'Ordinary.'
+Assert-True ((Get-UpdateCategory $preview $win10) -eq 'Optional') 'BrowseOnly must be Optional.'
+Assert-True ((Get-UpdateCategory $driver $win10) -eq 'Drivers') 'Driver.'
+Assert-True ((Get-UpdateCategory $firmware $win10) -eq 'Firmware') 'Firmware INF class.'
+Assert-True ((Get-UpdateCategory (New-TestUpdate 'Optional driver' -Type 2 -BrowseOnly $true) $win10) -eq 'Drivers') 'Optional drivers stay drivers.'
+Assert-True ((Get-UpdateCategory $feature10 $win10) -eq 'FeatureUpdate') 'Windows 10 feature update.'
+Assert-True ((Get-UpdateCategory $feature11 $win10) -eq 'Windows11') 'Windows 10 to 11 upgrade.'
+Assert-True ((Get-UpdateCategory $feature11 $win11) -eq 'FeatureUpdate') 'Windows 11 feature update.'
+Assert-True ((Get-UpdateCategory $feature10 $win11) -eq 'UnknownUpgrade') 'Cross-family upgrade on Windows 11.'
+Assert-True ((Get-UpdateCategory $unknown $win10) -eq 'UnknownUpgrade') 'Upgrade without an identifiable target.'
+Assert-True ((Get-UpdateCategory $feature10 $server) -eq 'ServerUpgrade') 'Server upgrades must never be categorized as allowed.'
+$beta = New-TestUpdate 'Beta driver' -Type 2
+$beta.IsBeta = $true
+Assert-True ((Get-UpdateCategory $beta $win10) -eq 'Beta') 'Beta.'
+
+# Filtering by the operator's choice; every exclusion is reported with a reason.
+$all = @($cumulative, $preview, $driver, $firmware, $feature10, $feature11, $unknown, $beta)
+$state = New-TestState @('Ordinary')
+$selected = @(Select-TestUpdate $state $all)
+Assert-True ($selected.Count -eq 1 -and $selected[0].Title -eq 'Cumulative Update') 'Only ordinary updates must be selected.'
+Assert-True (@($state.Skipped).Count -eq 7) 'Excluded updates not reported.'
+Assert-True (@($state.Skipped | Where-Object { $_.Reason -eq 'Categoria non selezionata: Firmware' }).Count -eq 1) 'Exclusion reason missing.'
+$state = New-TestState @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
+$selected = @(Select-TestUpdate $state $all)
+Assert-True ($selected.Count -eq 6) 'All authorized categories must be selected.'
+Assert-True ($state.Windows11UpgradeOffered -and $state.Windows11UpgradeStatus -eq 'Offered') 'Windows 11 offer not recorded.'
+Assert-True (@($state.Skipped).Count -eq 2) 'Unknown upgrade and beta must stay excluded even with every category.'
+$state = New-TestState @('Ordinary', 'Drivers')
+Assert-True (@(Select-TestUpdate $state @($firmware)).Count -eq 0) 'Firmware INF class must follow the Firmware choice, not Drivers.'
+$state = New-TestState @('Ordinary', 'Optional', 'Drivers', 'Firmware')
+Assert-True (@(Select-TestUpdate $state @($feature10, $cumulative) $server).Count -eq 1) 'A Server upgrade was selected.'
+Assert-True (@($state.Skipped | Where-Object { $_.Reason -like '*Server*' }).Count -eq 1) 'Server upgrade exclusion not reported.'
+
+# Exclusive updates run alone; possible user input does not exclude; failed updates stop after MaxAttempts.
+$exclusive = New-TestUpdate 'Servicing stack'
+$exclusive.InstallationBehavior.Impact = 2
+$state = New-TestState @('Ordinary')
+$selected = @(Select-TestUpdate $state @($cumulative, $exclusive))
+Assert-True ($selected.Count -eq 1 -and $selected[0].Title -eq 'Servicing stack') 'Exclusive update must be installed alone.'
+$cumulative.InstallationBehavior.CanRequestUserInput = $true
+Assert-True (@(Select-TestUpdate $state @($cumulative)).Count -eq 1 -and -not @($state.Skipped).Count) 'Possible interaction excluded an update.'
+$state.Failures = @([pscustomobject]@{ Id='Cumulative Update:1'; Attempts=3; Resolved=$false })
+Assert-True (@(Select-TestUpdate $state @($cumulative)).Count -eq 0) 'MaxAttempts not enforced.'
+
+# Choices survive the JSON state used across restarts; exclusions reflect only the latest scan.
+$state = New-TestState @('Ordinary', 'Drivers')
+$null = @(Select-TestUpdate $state @($preview))
+Assert-True (@($state.Skipped).Count -eq 1) 'Preview not excluded.'
+$state = $state | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+Assert-True (@(Select-TestUpdate $state @($driver, $preview)).Count -eq 1) 'Choices lost after a JSON round trip.'
+$single = New-TestState @('Ordinary') | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+Assert-True (@(Select-TestUpdate $single @($cumulative)).Count -eq 1) 'A single persisted category was not honoured.'
+$null = @(Select-TestUpdate $state @())
+Assert-True (@($state.Skipped).Count -eq 0) 'An offer absent from the latest scan remained excluded.'
+Write-Output ("PASS: $script:checks checks (synthetic platform/category/selection cases; no updates or system changes).")
