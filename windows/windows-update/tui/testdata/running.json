@@ -1,23 +1,50 @@
 {
-    "Version":  6,
-    "RunId":  "eaee211813674ff1a807a5d2e950ec9d",
+    "Version":  7,
+    "RunId":  "0123456789abcdef0123456789abcdef",
     "Status":  "Running",
     "Phase":  "Install",
-    "Message":  "In attesa del worker.",
-    "UpdatedUtc":  "2026-12-04T08:31:17.0794936Z",
-    "StartedUtc":  "2026-12-04T08:31:16.9535807Z",
-    "Host":  "PC-TEST",
-    "PlatformCaption":  "Windows 11 Pro",
-    "PlatformVersion":  "10.0.26100",
+    "Message":  "",
+    "UpdatedUtc":  "2026-12-05T10:28:01.7537647Z",
+    "StartedUtc":  "2026-12-05T09:46:01.5965866Z",
+    "Machine":  {
+                    "Host":  "PC-TEST",
+                    "IPv4":  "192.0.2.10",
+                    "MAC":  "00:00:5E:00:53:01",
+                    "Edition":  "Windows 11 Pro",
+                    "Release":  "24H2",
+                    "Build":  "26100.2894"
+                },
     "IsServer":  false,
     "AllowServerReboot":  false,
+    "AvailableCategories":  [
+                                {
+                                    "Key":  "Ordinary",
+                                    "Label":  "Ordinari"
+                                },
+                                {
+                                    "Key":  "Optional",
+                                    "Label":  "Facoltativi"
+                                },
+                                {
+                                    "Key":  "Drivers",
+                                    "Label":  "Driver"
+                                },
+                                {
+                                    "Key":  "Firmware",
+                                    "Label":  "Firmware / BIOS"
+                                },
+                                {
+                                    "Key":  "FeatureUpdate",
+                                    "Label":  "Feature update"
+                                }
+                            ],
     "Categories":  [
-                       "Ordinary"
+                       "Ordinary",
+                       "Drivers"
                    ],
-    "MaxReboots":  8,
-    "Scans":  1,
     "EmptyScans":  0,
-    "Reboots":  0,
+    "Reboots":  1,
+    "RebootRequests":  1,
     "RebootBootId":  "",
     "RebootRequestedUtc":  "",
     "RebootCommitted":  false,
@@ -28,32 +55,46 @@
     "OperationStartedUtc":  "",
     "OperationProcessId":  0,
     "Progress":  {
-                     "Operation":  "Install",
-                     "Index":  1,
+                     "Title":  "Aggiornamento B (KB0000002)",
+                     "KB":  "KB0000002",
+                     "Index":  2,
                      "Count":  3,
-                     "Title":  "Update 1",
-                     "BatchPercent":  45,
-                     "UpdatePercent":  30
+                     "Percent":  45
                  },
+    "StopRequested":  false,
+    "StopReason":  "",
     "Windows11UpgradeOffered":  false,
     "Windows11UpgradeStatus":  "NotRequested",
+    "Queue":  [
+                  {
+                      "Id":  "e:1",
+                      "Title":  "Driver E",
+                      "KB":  "",
+                      "Category":  "Drivers",
+                      "Reason":  ""
+                  }
+              ],
     "Installed":  [
                       {
                           "Id":  "a:1",
-                          "Title":  "Aggiornamento A"
+                          "Title":  "Aggiornamento A (KB0000001)",
+                          "KB":  "KB0000001"
                       }
                   ],
     "Skipped":  [
                     {
-                        "Id":  "b:1",
-                        "Title":  "Driver beta",
-                        "Reason":  "Versione beta esclusa"
+                        "Id":  "d:1",
+                        "Title":  "Anteprima D",
+                        "KB":  "",
+                        "Category":  "Optional",
+                        "Reason":  "Categoria disattivata: Facoltativi"
                     }
                 ],
     "Failures":  [
                      {
                          "Id":  "c:1",
                          "Title":  "Aggiornamento C",
+                         "KB":  "KB0000003",
                          "Stage":  "Install",
                          "Reason":  "Result=4; HRESULT=0x80070643",
                          "Attempts":  1,
@@ -62,16 +103,43 @@
                  ],
     "Events":  [
                    {
-                       "Time":  "2026-12-04T08:31:16.9968288Z",
+                       "Seq":  1,
+                       "Time":  "2026-12-05T10:28:01.6782369Z",
                        "Level":  "INFO",
-                       "Message":  "Avvio: test"
+                       "Message":  "Avvio. Categorie: Ordinari, Driver."
                    },
                    {
-                       "Time":  "2026-12-04T08:31:17.0108273Z",
+                       "Seq":  2,
+                       "Time":  "2026-12-05T10:28:01.6839051Z",
+                       "Level":  "SCAN",
+                       "Message":  "Ricerca aggiornamenti."
+                   },
+                   {
+                       "Seq":  3,
+                       "Time":  "2026-12-05T10:28:01.6854025Z",
+                       "Level":  "OK",
+                       "Message":  "Installato: Aggiornamento A (KB0000001)"
+                   },
+                   {
+                       "Seq":  4,
+                       "Time":  "2026-12-05T10:28:01.6854025Z",
+                       "Level":  "SKIP",
+                       "Message":  "Anteprima D - Categoria disattivata: Facoltativi"
+                   },
+                   {
+                       "Seq":  5,
+                       "Time":  "2026-12-05T10:28:01.7105155Z",
                        "Level":  "ERROR",
-                       "Message":  "Install: Aggiornamento C: Result=4; HRESULT=0x80070643"
+                       "Message":  "Installazione non riuscita: Aggiornamento C - Result=4; HRESULT=0x80070643"
+                   },
+                   {
+                       "Seq":  6,
+                       "Time":  "2026-12-05T10:28:01.7507586Z",
+                       "Level":  "INST",
+                       "Message":  "Installazione: Aggiornamento B (KB0000002)"
                    }
                ],
+    "EventSeq":  6,
     "ParentCreated":  false,
     "CleanupError":  ""
 }

@@ -12,43 +12,44 @@ import (
 
 // wuState mirrors the state.json written by WindowsUpdate.ps1 (Save-State). Read-only here.
 type wuState struct {
-	Status                 string
-	Phase                  string
-	Message                string
-	UpdatedUtc             string
-	StartedUtc             string
-	Host                   string
-	PlatformCaption        string
-	PlatformVersion        string
-	Categories             []string
-	Scans                  int
-	Reboots                int
-	MaxReboots             int
-	ActiveOperation        string
-	Progress               *wuProgress
-	Windows11UpgradeStatus string
-	Installed              []wuItem
-	Skipped                []wuItem
-	Failures               []wuItem
-	Events                 []wuEvent
-	LastError              string
+	RunId, Status, Phase, Message string
+	UpdatedUtc, StartedUtc        string
+	Machine                       wuMachine
+	IsServer                      bool
+	AvailableCategories           []wuCategory
+	Categories                    []string
+	EmptyScans, Reboots           int
+	RebootCommitted               bool
+	ActiveOperation               string
+	Progress                      *wuProgress
+	StopRequested                 bool
+	StopReason                    string
+	Windows11UpgradeStatus        string
+	Queue, Skipped                []wuItem
+	Installed, Failures           []wuItem
+	Events                        []wuEvent
+	LastError, CleanupError       string
 }
 
+type wuMachine struct{ Host, IPv4, MAC, Edition, Release, Build string }
+
+type wuCategory struct{ Key, Label string }
+
+// wuProgress is the update being downloaded or installed; Percent is WUA's own value, if any.
 type wuProgress struct {
-	Index         *int
-	Count         int
-	Title         string
-	BatchPercent  *float64
-	UpdatePercent *float64
+	Title, KB    string
+	Index, Count int
+	Percent      *float64
 }
 
 type wuItem struct {
-	Id, Title, Reason, Stage string
-	Attempts                 int
-	Resolved                 bool
+	Id, Title, KB, Category, Reason, Stage string
+	Attempts                               int
+	Resolved                               bool
 }
 
 type wuEvent struct {
+	Seq                  int
 	Time, Level, Message string
 }
 

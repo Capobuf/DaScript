@@ -8,13 +8,19 @@ $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-$names = @('Get-SupportedPlatform', 'Get-CategoryChoice', 'Resolve-Categories', 'Get-UpdateId', 'Test-FeatureUpgrade',
-    'Get-UpdateCategory', 'Get-Candidates', 'Add-Skipped', 'Get-Failure')
+$names = @('Get-SupportedPlatform', 'Get-CategoryChoice', 'Resolve-Categories', 'Get-UpdateId', 'Get-UpdateKB', 'Test-FeatureUpgrade',
+    'Get-UpdateCategory', 'Get-Candidates', 'Set-QueueByCategory', 'New-CategoryList', 'Get-CategoryLabel', 'Get-Failure')
 foreach ($node in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
     if ($node.Name -in $names) { . ([scriptblock]::Create($node.Extent.Text)) }
 }
 $script:AllCategories = @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
+$script:CategoryLabels = @{
+    Ordinary='Ordinari'; Optional='Facoltativi'; Drivers='Driver'; Firmware='Firmware / BIOS'
+    FeatureUpdate='Feature update'; Windows11='Upgrade a Windows 11'
+}
 $script:MaxAttempts = 3
+$script:log = [Collections.Generic.List[object]]::new()
+function Write-Log { param($Message, $Level = 'INFO') $script:log.Add([pscustomobject]@{ Message=$Message; Level=$Level }) }
 
 # Substitute only the OS read. Updates below are synthetic WUA metadata.
 function Get-CimInstance { param($ClassName) return $script:testOS }
@@ -81,7 +87,10 @@ function New-TestUpdate {
 }
 function New-TestState {
     param([string[]]$Categories)
-    return [pscustomobject]@{ Categories=$Categories; Failures=@(); Skipped=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='Requested' }
+    return [pscustomobject]@{
+        AvailableCategories=@(New-CategoryList $script:AllCategories); Categories=$Categories
+        Queue=@(); Failures=@(); Skipped=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='Requested'
+    }
 }
 function Select-TestUpdate {
     param($State, [object[]]$Updates, $Platform = $win10)
@@ -116,20 +125,42 @@ Assert-True ((Get-UpdateCategory $beta $win10) -eq 'Beta') 'Beta.'
 # Filtering by the operator's choice; every exclusion is reported with a reason.
 $all = @($cumulative, $preview, $driver, $firmware, $feature10, $feature11, $unknown, $beta)
 $state = New-TestState @('Ordinary')
-$selected = @(Select-TestUpdate $state $all)
-Assert-True ($selected.Count -eq 1 -and $selected[0].Title -eq 'Cumulative Update') 'Only ordinary updates must be selected.'
+$pass = @(Select-TestUpdate $state $all)
+Assert-True ((@($state.Queue | ForEach-Object { $_.Title }) -join ',') -eq 'Cumulative Update') 'Only ordinary updates must be queued.'
+# The pass keeps updates of disabled categories in scan order: one enabled during the pass is installed in turn.
+Assert-True ($pass.Count -eq 6) 'Pass does not hold every update a category can enable.'
 Assert-True (@($state.Skipped).Count -eq 7) 'Excluded updates not reported.'
-Assert-True (@($state.Skipped | Where-Object { $_.Reason -eq 'Categoria non selezionata: Firmware' }).Count -eq 1) 'Exclusion reason missing.'
+Assert-True (@($state.Skipped | Where-Object { $_.Reason -eq 'Categoria disattivata: Firmware / BIOS' }).Count -eq 1) 'Exclusion reason missing.'
+Assert-True (@($state.Queue).Count -eq 1 -and $state.Queue[0].Category -eq 'Ordinary') 'Queue does not hold the selected update.'
+Assert-True (@($script:log | Where-Object { $_.Level -eq 'SKIP' }).Count -eq 7) 'Exclusions not reported in the activity.'
+$script:log.Clear()
+$null = @(Select-TestUpdate $state $all)
+Assert-True (@($script:log | Where-Object { $_.Level -eq 'SKIP' }).Count -eq 0) 'Unchanged exclusions reported again by a new scan.'
+
+# A category changed during the run moves its updates between queue and exclusions; fixed exclusions stay.
+$state.Categories = @('Firmware')
+Set-QueueByCategory $state
+Assert-True ((@($state.Queue | ForEach-Object { $_.Title }) -join ',') -eq 'System firmware' -and -not $state.Queue[0].Reason) 'Enabled category not queued.'
+Assert-True (@($state.Skipped | Where-Object { $_.Title -eq 'Cumulative Update' -and $_.Reason -eq 'Categoria disattivata: Ordinari' }).Count -eq 1) 'Disabled category not excluded.'
+Assert-True (@($state.Skipped | Where-Object { $_.Title -eq 'Beta driver' -and $_.Reason -eq 'Versione beta esclusa' }).Count -eq 1 -and @($state.Skipped).Count -eq 7) 'A fixed exclusion changed.'
+$state.Categories = @()
+Set-QueueByCategory $state
+Assert-True (@($state.Queue).Count -eq 0 -and @($state.Skipped).Count -eq 8) 'No category left an update queued.'
 $state = New-TestState @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
 $selected = @(Select-TestUpdate $state $all)
 Assert-True ($selected.Count -eq 6) 'All authorized categories must be selected.'
 Assert-True ($state.Windows11UpgradeOffered -and $state.Windows11UpgradeStatus -eq 'Offered') 'Windows 11 offer not recorded.'
 Assert-True (@($state.Skipped).Count -eq 2) 'Unknown upgrade and beta must stay excluded even with every category.'
 $state = New-TestState @('Ordinary', 'Drivers')
-Assert-True (@(Select-TestUpdate $state @($firmware)).Count -eq 0) 'Firmware INF class must follow the Firmware choice, not Drivers.'
+$null = Select-TestUpdate $state @($firmware)
+Assert-True (@($state.Queue).Count -eq 0) 'Firmware INF class must follow the Firmware choice, not Drivers.'
 $state = New-TestState @('Ordinary', 'Optional', 'Drivers', 'Firmware')
 Assert-True (@(Select-TestUpdate $state @($feature10, $cumulative) $server).Count -eq 1) 'A Server upgrade was selected.'
 Assert-True (@($state.Skipped | Where-Object { $_.Reason -like '*Server*' }).Count -eq 1) 'Server upgrade exclusion not reported.'
+$kb = New-TestUpdate 'Update with KB'
+$kb | Add-Member -NotePropertyName KBArticleIDs -NotePropertyValue @('5000001')
+$state = New-TestState @('Ordinary')
+Assert-True ((@(Select-TestUpdate $state @($kb, $cumulative))[0].KB -eq 'KB5000001') -and $state.Queue[1].KB -eq '') 'KB not read, or invented when missing.'
 
 # Exclusive updates run alone; possible user input does not exclude; failed updates stop after MaxAttempts.
 $exclusive = New-TestUpdate 'Servicing stack'
@@ -147,7 +178,8 @@ $state = New-TestState @('Ordinary', 'Drivers')
 $null = @(Select-TestUpdate $state @($preview))
 Assert-True (@($state.Skipped).Count -eq 1) 'Preview not excluded.'
 $state = $state | ConvertTo-Json -Depth 6 | ConvertFrom-Json
-Assert-True (@(Select-TestUpdate $state @($driver, $preview)).Count -eq 1) 'Choices lost after a JSON round trip.'
+$null = Select-TestUpdate $state @($driver, $preview)
+Assert-True ((@($state.Queue | ForEach-Object { $_.Title }) -join ',') -eq 'Network driver') 'Choices lost after a JSON round trip.'
 $single = New-TestState @('Ordinary') | ConvertTo-Json -Depth 6 | ConvertFrom-Json
 Assert-True (@(Select-TestUpdate $single @($cumulative)).Count -eq 1) 'A single persisted category was not honoured.'
 $null = @(Select-TestUpdate $state @())

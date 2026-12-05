@@ -10,7 +10,7 @@ Aprire **Windows PowerShell 5.1 come amministratore** ed eseguire:
 irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-update/bootstrap.ps1' | iex
 ```
 
-Si sceglie subito quali categorie installare (ordinari, facoltativi, driver, firmware, feature update, Windows 11 su Windows 10); Invio avvia aggiornamenti con **riavvii automatici e chiusura forzata delle applicazioni**: salvare il lavoro prima. Su Windows Server serve il consenso esplicito nella stessa schermata. Al termine il riepilogo resta in console e non rimane nulla di DaScript sul sistema. Anteprima senza modifiche: aggiungere `-Preview` (vedere [opzioni, prerequisiti e rischi](windows/windows-update/README.md)).
+L'esecuzione parte subito, con **riavvii automatici e chiusura forzata delle applicazioni**: salvare il lavoro prima. Sono attive tutte le categorie (ordinari, facoltativi, driver, firmware, feature update) tranne l'upgrade a Windows 11, che va attivato esplicitamente; le categorie si cambiano anche durante l'esecuzione. Su Windows Server partono i soli ordinari e serve `-AllowServerReboot`. Al termine l'esito resta in console e non rimane nulla di DaScript sul sistema. Anteprima senza modifiche: aggiungere `-Preview` (vedere [opzioni, prerequisiti e rischi](windows/windows-update/README.md)).
 
 ## Script
 
@@ -27,7 +27,7 @@ Le operazioni sensibili, in particolare i riavvii dei server, richiedono un cons
 ## Struttura
 
 - `windows/<script>/`: uno script per cartella, con README.
-- `ui/`: pochi componenti comuni (tema, logo, checklist, barra, footer) per le interfacce console in Go con [Bubble Tea](https://github.com/charmbracelet/bubbletea); la logica operativa resta in PowerShell.
+- `ui/`: pochi componenti comuni (palette, sfondo, checklist, barre, separatori) per le interfacce console in Go con [Bubble Tea](https://github.com/charmbracelet/bubbletea); la logica operativa resta in PowerShell.
 
 ## Regole di sviluppo
 
