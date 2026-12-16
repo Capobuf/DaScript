@@ -59,7 +59,7 @@ foreach ($exception in @(
     $script:providerError = $exception
     $rejected = $false
     try { $null = Test-UwfEnabled }
-    catch { $rejected = $_.Exception.Message -like 'Unable to determine Unified Write Filter status:*' }
+    catch { $rejected = $_.Exception.Message -like 'Impossibile determinare lo stato di Unified Write Filter:*' }
     Assert-True $rejected 'An unrelated provider/access error was silently ignored.'
 }
 Write-Output ("PASS: $script:checks UWF checks; read-only CIM probes and isolated provider cases. No system changes.")

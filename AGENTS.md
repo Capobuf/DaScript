@@ -26,6 +26,7 @@ DaScript è una raccolta di script operativi per MSP, sysadmin e tecnici IT. Gli
 
 ## Comportamento operativo
 - Gli script devono essere facili da lanciare, preferibilmente da **Windows PowerShell 5.1**, senza installare moduli di terze parti se non indispensabili.
+- Le interfacce console sono eseguibili Go (Bubble Tea, Lip Gloss, Bubbles) separati dalla logica PowerShell, distribuiti già compilati e verificati via hash; i componenti condivisi stanno in `ui/` e si estrae solo ciò che è realmente riutilizzato.
 - Per operazioni unattended, gestisci chiaramente elevazione, errori, esiti parziali, riavvio, ripresa, log, timeout e arresto operatore quando pertinenti. Non introdurre prompt che blocchino l'esecuzione.
 - Sii conservativo su azioni irreversibili o impattanti (riavvii dei server, cambi di policy, perdita di dati, cancellazioni). Richiedi autorizzazione esplicita per interventi ad alto impatto e non nascondere gli effetti.
 - Non incorporare credenziali, segreti o indirizzi privati. Evita esecuzione non verificata di codice scaricato da Internet. I bootstrap pubblici devono riferirsi a revisioni verificate.

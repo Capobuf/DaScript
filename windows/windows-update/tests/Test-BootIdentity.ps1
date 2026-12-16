@@ -30,7 +30,6 @@ $native = Get-BootId
 Assert-True ($native -match '^cimboot:[1-9]\d+$') 'Native boot identity is missing.'
 Assert-True (-not (Test-BootChanged $native (Get-BootId))) 'Boot identity changed between native queries.'
 
-function Get-WinEvent { throw 'NoMatchingEventsFound' }
 $script:boot = [DateTime]::new(2026, 1, 1, 8, 0, 0, [DateTimeKind]::Utc)
 $script:cimFailure = $false
 function Get-CimInstance {
@@ -39,7 +38,7 @@ function Get-CimInstance {
     [pscustomobject]@{LastBootUpTime=$script:boot}
 }
 $first = Get-BootId
-Assert-True ($first -eq ('cimboot:' + $script:boot.Ticks)) 'Missing events prevented CIM boot detection.'
+Assert-True ($first -eq ('cimboot:' + $script:boot.Ticks)) 'CIM boot identity was not derived from LastBootUpTime.'
 Assert-True (-not (Test-BootChanged $first (Get-BootId))) 'The same boot was treated as a restart.'
 $script:boot = $script:boot.ToLocalTime()
 Assert-True ($first -eq (Get-BootId)) 'Local and UTC representations differed.'
@@ -57,4 +56,4 @@ foreach ($value in @('', 'legacy-ticks', 'event12:1:100', 'cimboot:0', 'cimboot:
     Assert-Throws { Test-BootChanged $value $first }
     Assert-Throws { Test-BootChanged $first $value }
 }
-Write-Output ("PASS: $script:checks boot identity checks; native read-only CIM and synthetic missing events/provider failures. No system changes.")
+Write-Output ("PASS: $script:checks boot identity checks; native read-only CIM and synthetic CIM values/provider failures. No system changes.")
