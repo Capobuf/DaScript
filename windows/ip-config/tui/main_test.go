@@ -70,8 +70,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { clock = time.Now })
 	b, s := newPreview()
 	s.delay = 0
-	preferred, profiles := previewSettings()
-	h.m, h.s = newModel(b, preferred, profiles, true), s
+	h.m, h.s = newModel(b, previewSettings(), true), s
 	h.m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
 	return h
 }
@@ -172,7 +171,7 @@ func TestArrival(t *testing.T) {
 	h.expect("nessun lease · 8 s")
 	h.expect("aggiornato 09:00:08") // refreshed by the tick, without F5
 	h.press("f5")
-	h.expect("Stato aggiornato ora")
+	h.expect("Rilettura richiesta")
 	h.expect("IPv4 · APIPA")
 	h.expect("169.254.83.17/16")
 	if h.m.focus != focus || h.m.address.Value() != draft {
@@ -233,7 +232,7 @@ func TestAddressOnTheFly(t *testing.T) {
 	}
 	h.expect("Non applicabile, gateway: 1.2.3.4 è fuori da 172.20.30.0/24")
 	h.press("ctrl+s")
-	if h.m.naming {
+	if h.m.q != nil {
 		t.Fatal("an invalid draft can be saved")
 	}
 	h.m.gateway.SetValue("")
@@ -301,13 +300,15 @@ func TestAdapterChoice(t *testing.T) {
 	// A failed apply reports the error and leaves the adapter as it was.
 	before := h.nic("wifi")
 	h.press("/", "Ufficio", "enter", "alt+3", "f10")
+	h.expect("Rischio si interrompe RDP 198.51.100.77: sessione remota su questa scheda") // asked before applying
+	h.press("f10")
 	h.expect("Applicazione su «Wi-Fi» non riuscita: errore simulato (Alt+3): nessuna modifica. Stato riletto.")
 	if after := h.nic("wifi"); after.Address != before.Address || after.DHCP != before.DHCP {
 		t.Fatalf("failed apply changed the adapter: %+v", after)
 	}
 	// Saving keeps the network as it is.
 	h.press("ctrl+s")
-	h.m.name.SetValue("Cliente demo")
+	h.m.answer.SetValue("Cliente demo")
 	h.press("enter")
 	if h.m.profiles[len(h.m.profiles)-1].Name != "Cliente demo" || h.nic("wifi").Address != before.Address {
 		t.Fatal("profile not saved, or the network changed")
@@ -442,9 +443,9 @@ func TestReleaseRenew(t *testing.T) {
 	h.press("alt+1", "f8")
 	h.expect("non ha link: rilascio e rinnovo non sono possibili")
 	h.press("alt+1", "f2", "down", "enter") // Wi-Fi, then a manual address
-	h.press("/", "Ufficio", "enter", "f10")
+	h.press("/", "Ufficio", "enter", "f10", "f10")
 	h.press("f7")
-	if h.m.confirmRelease {
+	if h.m.q != nil {
 		t.Fatal("release offered with DHCP off")
 	}
 	h.expect("DHCP disattivato su «Wi-Fi»: [F6] e [F10] per passare al DHCP.")
@@ -465,7 +466,7 @@ func TestNewProfile(t *testing.T) {
 		t.Fatal("Ctrl+N kept the loaded profile")
 	}
 	h.press("192.0.2.44/24", "ctrl+s")
-	if !h.m.naming || h.m.name.Value() != "" {
+	if h.m.q == nil || !h.m.q.input || h.m.answer.Value() != "" {
 		t.Fatal("Ctrl+S does not ask a new name")
 	}
 	h.press("Banco prova", "enter")
@@ -504,15 +505,15 @@ func TestMouse(t *testing.T) {
 		t.Fatalf("picker by click: %v %s", h.m.picker, h.m.selID)
 	}
 	h.click("Rilascia lease [F7]", 0)
-	if !h.m.confirmRelease {
+	if h.m.q == nil {
 		t.Fatal("click on Rilascia did not ask")
 	}
 	h.click("[ ] DHCP", 0) // only the question can be clicked now
-	if !h.m.confirmRelease || h.m.dhcp {
+	if h.m.q == nil || h.m.dhcp {
 		t.Fatal("the form reacted under the question")
 	}
 	h.click("Annulla [Esc]", 0)
-	if n := h.nic("wifi"); h.m.confirmRelease || !n.leased() {
+	if n := h.nic("wifi"); h.m.q != nil || !n.leased() {
 		t.Fatal("cancel by click")
 	}
 	h.click("Elenco [Esc]", 0) // footer keys can be clicked

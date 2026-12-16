@@ -206,7 +206,7 @@ func (m *model) resizeInputs() {
 	for _, t := range []*textinput.Model{&m.address, &m.gateway, &m.dns} {
 		t.Width = max(8, min(32, rw-valueColumn-18))
 	}
-	m.name.Width = max(8, min(40, cw-4))
+	m.answer.Width = max(8, min(72, cw-4)) // also file paths
 }
 
 func (m *model) View() string {
@@ -280,6 +280,9 @@ func linkStatus(n *nic) (string, tone) {
 	case "Up":
 		return "LINK ATTIVO", fine
 	case "Disconnected":
+		if n.Wireless {
+			return "NON CONNESSA", fail
+		}
 		return "CAVO SCOLLEGATO", fail
 	case "Disabled":
 		return "DISABILITATA", warn
@@ -299,6 +302,8 @@ func (m *model) header(cw int) []line {
 			}
 		}
 		right.put("     ", nil)
+	} else if !m.snap.Elevated {
+		right.put(m.flag(" SOLA LETTURA ", warn, false, true)+"     ", nil)
 	}
 	right.put(ui.S.Bold.Render(m.snap.Host), nil)
 
@@ -586,18 +591,28 @@ func (m *model) right(rw int) []line {
 		if n.leased() {
 			field(3, "Lease", "server "+n.DHCPServer+" · ottenuto "+n.LeaseObtained.Local().Format("02/01 15:04"))
 		}
+		if len(n.Extra) > 0 {
+			field(2, "Altri", strings.Join(n.Extra, " · "))
+		}
+		if len(n.Remote) > 0 {
+			add(text(" "+ui.S.Accent.Render(ui.Truncate("Sessione remota su questa scheda: "+strings.Join(n.Remote, ", "), rw-1))), 1, 0)
+		}
 		ls[len(ls)-1].gap = 1
-		var b line
-		b.put(" ", nil)
-		for i, l := range []string{"Rilascia lease [F7]", "Rinnova lease [F8]"} {
+		toggle := "Disabilita scheda [F9]"
+		if n.Status == "Disabled" {
+			toggle = "Abilita scheda [F9]"
+		}
+		b := text(" ")
+		for i, l := range []string{"Rilascia lease [F7]", "Rinnova lease [F8]", toggle} {
 			c := chipOff(l)
-			if n.DHCP && n.Status == "Up" {
+			if n.DHCP && n.Status == "Up" || i == 2 {
 				c = chip(l, false, false)
 			}
-			if i > 0 {
-				b.put("  ", nil)
+			if lipgloss.Width(b.text+c) > rw && b.text != " " {
+				add(b, 2, 0)
+				b = text(" ")
 			}
-			b.put(c, m.press([]string{"f7", "f8"}[i]))
+			b.put(c, m.press([]string{"f7", "f8", "f9"}[i])).put("  ", nil)
 		}
 		add(b, 2, 0)
 	}
@@ -739,6 +754,7 @@ func (m *model) keys(cw int, pairs ...string) line {
 
 // fkeys is the bar of function keys, always the same and clickable.
 func (m *model) fkeys(cw int) line {
+	// F9 (enable/disable) stays a button of the status: it cuts the connection, and the bar keeps Applica on 120 columns.
 	pairs := [][2]string{{"Scheda", "F2"}, {"Elenco", "F3"}, {"Aggiorna", "F5"}, {"DHCP", "F6"}, {"Rilascia", "F7"}, {"Rinnova", "F8"}, {"Applica", "F10"}}
 	var l line
 	for i, p := range pairs {
@@ -759,7 +775,7 @@ func (m *model) fkeys(cw int) line {
 
 // keyHint makes a key of the footer clickable when it is a single key.
 func (m *model) keyHint(key string) func(int) tea.Cmd {
-	name := map[string]string{"Invio": "enter", "Spazio": "space"}[key]
+	name := map[string]string{"Invio": "enter", "Spazio": "space", "Canc": "delete"}[key]
 	if name == "" {
 		name = strings.ToLower(key)
 	}
@@ -787,22 +803,20 @@ func (m *model) question(cw int, q string, yes, yesKey string) line {
 
 // footer: the last outcome (or the pending question), the keys of the active field, the function keys.
 func (m *model) footer(cw int) []line {
-	switch {
-	case m.confirmRelease:
-		now := "scheda non presente"
-		if n := m.sel(); n != nil {
-			now = n.describe()
+	if q := m.q; q != nil {
+		out := []line{m.question(cw, q.text, q.yes, q.key)}
+		if q.input {
+			return append(out, text(" "+fieldView(&m.answer)))
 		}
-		return []line{
-			m.question(cw, "Rilasciare il lease DHCP di «"+m.selName()+"»?", "Conferma [F7]", "f7"),
-			text(ui.S.Dim.Render(" Ora   ") + ui.S.Text.Render(ui.Truncate(now, max(0, cw-7)))),
-			text(ui.S.Dim.Render(" Dopo  ") + ui.S.Bold.Render(ui.Truncate("nessun IPv4 su questa scheda finché non si rinnova [F8]", max(0, cw-7)))),
+		for _, l := range q.info {
+			label := ui.S.Dim.Render(fmt.Sprintf(" %-8s", l[0]))
+			style := ui.S.Bold
+			if l[0] == "Rischio" || l[0] == "Rimuove" {
+				style = ui.S.Accent.Bold(true)
+			}
+			out = append(out, text(label+style.Render(ui.Truncate(l[1], max(0, cw-10)))))
 		}
-	case m.naming:
-		return []line{
-			m.question(cw, "Nome del profilo", "Salva [Invio]", "enter"),
-			text(" " + fieldView(&m.name)),
-		}
+		return out
 	}
 	msg, lv := m.result, m.resultLevel
 	if m.readErr != nil {
@@ -827,7 +841,8 @@ func (m *model) footer(cw int) []line {
 	case m.picker:
 		k = m.keys(cw, "Scheda", "↑↓", "Usa per la sessione", "Invio", "Predefinita", "P", "Virtuali", "V", "Chiudi", "Esc")
 	case m.focus == fList:
-		k = m.keys(cw, "Profilo", "↑↓", "Carica", "Invio", "Modulo", "→", "Cerca", "/", "Nuovo", "Ctrl+N", "Salva", "Ctrl+S", "Esci", "Ctrl+C")
+		k = m.keys(cw, "Profilo", "↑↓", "Carica", "Invio", "Modulo", "→", "Cerca", "/", "Nuovo", "Ctrl+N", "Salva", "Ctrl+S",
+			"Rinomina", "Ctrl+R", "Elimina", "Canc", "Importa", "Ctrl+O", "Esporta", "Ctrl+X", "Esci", "Ctrl+C")
 	case m.focus == fSearch:
 		k = m.keys(cw, "Digitare per filtrare", "", "Profilo", "↑↓", "Carica", "Invio", "Svuota", "Esc", "Modulo", "Tab")
 	case m.focus == fMode || m.focus == fDNSMode:

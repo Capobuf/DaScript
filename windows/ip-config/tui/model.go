@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,17 +12,29 @@ import (
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"golang.org/x/sys/windows"
 
 	"github.com/Capobuf/DaScript/ui"
 )
 
-// backend reads and changes the interfaces: the preview simulation for now.
+// backend reads and changes the interfaces: IPConfig.ps1 on this PC, or the preview simulation.
 type backend struct {
 	load     func() (snapshot, error)
 	apply    func(id string, c config) error
 	release  func(id string) error // DHCP lease
 	renew    func(id string) error
+	enable   func(id string, on bool) error
+	refresh  func()                      // asks for a read now; nil when load is always current
 	simulate func(key, id string) string // preview only
+}
+
+// question is a confirmation or a typed answer in the footer: it takes every key until answered.
+type question struct {
+	text, yes, key string // key confirms like Invio
+	input          bool   // the answer is typed in m.answer
+	info           [][2]string
+	cancel         string // said on Esc (on any other key when nothing is typed)
+	do             func(answer string) tea.Cmd
 }
 
 type focus int
@@ -74,8 +87,9 @@ type model struct {
 	preferred string            // DaScript's default adapter: Windows priorities are not touched
 
 	profiles []profile
-	cursor   int // position in the filtered list
-	loaded   int // profile in the draft, -1 none
+	save     func(settings) error // nil in preview: nothing is written
+	cursor   int                  // position in the filtered list
+	loaded   int                  // profile in the draft, -1 none
 	edited   bool
 	proposed int // prefix used when the address has none
 
@@ -85,19 +99,18 @@ type model struct {
 	action    int
 	zones     []zone
 
-	search, address, gateway, dns, name textinput.Model
-	dhcp, dnsAuto                       bool
+	search, address, gateway, dns, answer textinput.Model
+	dhcp, dnsAuto                         bool
 
 	picker      bool
 	pickCursor  int
 	showVirtual bool
 
-	naming         bool
-	fresh          bool // draft started with Ctrl+N, not saved yet
-	confirmRelease bool
-	applying       bool
-	awaitLease     string // DHCP enabled there, lease not seen yet
-	blink          bool   // phase of the alerts that blink
+	q          *question
+	fresh      bool // draft started with Ctrl+N, not saved yet
+	applying   bool
+	awaitLease string // DHCP enabled there, lease not seen yet
+	blink      bool   // phase of the alerts that blink
 
 	result      string
 	resultLevel level
@@ -113,30 +126,57 @@ func newInput(placeholder string) textinput.Model {
 	return t
 }
 
-func newModel(b backend, preferred string, profiles []profile, preview bool) *model {
+func newModel(b backend, s settings, preview bool) *model {
 	initLooks()
-	m := &model{lastForm: fMode, b: b, preview: preview, preferred: preferred, profiles: profiles, loaded: -1, proposed: 24,
-		dhcp: true, dnsAuto: true, names: map[string]string{}}
+	m := &model{lastForm: fMode, b: b, preview: preview, preferred: s.Preferred, showVirtual: s.ShowVirtual, profiles: s.Profiles,
+		loaded: -1, proposed: 24, dhcp: true, dnsAuto: true, names: map[string]string{}}
+	if s.Preferred != "" {
+		m.names[s.Preferred] = s.PreferredName
+	}
 	m.search, m.address, m.gateway = newInput("nome o indirizzo"), newInput("es. 192.168.1.10/24"), newInput("nessuno")
-	m.dns, m.name = newInput("nessuno"), newInput("nome del profilo")
+	m.dns, m.answer = newInput("nessuno"), newInput("")
 	m.reload()
-	m.selID = preferred
-	if preferred == "" {
+	m.selID = s.Preferred
+	if m.selID == "" { // the first physical adapter with link, else the first physical one
 		for _, n := range m.snap.Adapters {
-			if !n.Virtual {
+			if !n.Virtual && (m.selID == "" || n.Status == "Up") {
 				m.selID = n.ID
-				break
+				if n.Status == "Up" {
+					break
+				}
 			}
 		}
 	}
-	if m.sel() == nil {
-		m.say(bad, "Scheda predefinita non presente: scegliere la destinazione con [F2].")
-	} else {
+	readOnly := ""
+	if !m.snap.Elevated {
+		readOnly = " Senza privilegi di amministratore: sola lettura."
+	}
+	switch {
+	case m.selID == "":
+		m.say(note, "Nessuna scheda fisica: scegliere la destinazione con [F2], [V] mostra le virtuali."+readOnly)
+	case m.sel() == nil:
+		m.say(bad, "Scheda predefinita non presente: scegliere la destinazione con [F2]."+readOnly)
+	default:
 		m.fromAdapter()
-		m.say(info, "Stato letto da «"+m.selName()+"». Nessuna modifica finché non si applica con [F10].")
+		m.say(info, "Stato letto da «"+m.selName()+"». Nessuna modifica finché non si applica con [F10]."+readOnly)
 	}
 	m.setFocus(fList)
 	return m
+}
+
+func (m *model) settings() settings {
+	return settings{Preferred: m.preferred, PreferredName: m.names[m.preferred], ShowVirtual: m.showVirtual, Profiles: m.profiles}
+}
+
+// keep saves the settings and reports msg with the outcome of the write.
+func (m *model) keep(msg string) {
+	if m.save == nil {
+		m.say(good, msg+" (anteprima: solo in memoria).")
+	} else if err := m.save(m.settings()); err != nil {
+		m.say(bad, msg+" solo per questa sessione, non salvato: "+err.Error())
+	} else {
+		m.say(good, msg+".")
+	}
 }
 
 func tick() tea.Cmd { return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} }) }
@@ -170,8 +210,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.mouse(msg)
 	default: // clipboard paste of the focused text input
 		t := m.input(m.focus)
-		if m.naming {
-			t = &m.name
+		if m.q != nil {
+			t = nil
+			if m.q.input {
+				t = &m.answer
+			}
 		}
 		if t != nil {
 			var cmd tea.Cmd
@@ -187,7 +230,42 @@ func (m *model) say(lv level, text string) {
 }
 
 // modal: a question in the footer takes every key.
-func (m *model) modal() bool { return m.confirmRelease || m.naming }
+func (m *model) modal() bool { return m.q != nil }
+
+func (m *model) ask(q question, value string) {
+	m.q = &q
+	m.answer.SetValue(value)
+	m.answer.CursorEnd()
+	m.answer.Focus()
+}
+
+func (m *model) answerKey(k tea.KeyMsg) tea.Cmd {
+	q, s := m.q, k.String()
+	if q.input && s != "enter" && s != "esc" {
+		var cmd tea.Cmd
+		m.answer, cmd = m.answer.Update(k)
+		return cmd
+	}
+	m.q = nil
+	if s == "enter" || s == q.key {
+		return q.do(strings.TrimSpace(m.answer.Value()))
+	}
+	m.say(info, q.cancel)
+	return nil
+}
+
+// canChange: without administrator rights the adapters can be read, not changed.
+func (m *model) canChange() bool {
+	if !m.snap.Elevated {
+		m.say(bad, "Servono privilegi di amministratore: riaprire Windows PowerShell come amministratore. Nessuna modifica.")
+	}
+	return m.snap.Elevated
+}
+
+// risk names the remote sessions that a change of the adapter interrupts.
+func risk(n *nic) [2]string {
+	return [2]string{"Rischio", "si interrompe " + strings.Join(n.Remote, ", ") + ": sessione remota su questa scheda"}
+}
 
 func (m *model) find(id string) *nic {
 	for i := range m.snap.Adapters {
@@ -214,7 +292,10 @@ func (m *model) reload() {
 		m.readErr = err
 		return
 	}
-	m.snap, m.readErr, m.readAt = snap, nil, clock()
+	m.snap, m.readErr, m.readAt = snap, nil, snap.ReadAt
+	if m.readAt.IsZero() {
+		m.readAt = clock()
+	}
 	for _, n := range snap.Adapters {
 		m.names[n.ID] = n.Name
 	}
@@ -309,32 +390,16 @@ func (m *model) move(d int) {
 
 func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	s := k.String()
-	if s == "ctrl+c" {
-		return tea.Quit
-	}
 	switch {
+	case s == "ctrl+c" && m.applying: // leaving now could split a change in two
+		m.say(note, "Operazione in corso: attendere l'esito prima di uscire.")
+		return nil
+	case s == "ctrl+c":
+		return tea.Quit
 	case m.applying:
 		return nil
-	case m.confirmRelease:
-		m.confirmRelease = false
-		if s == "f7" || s == "enter" {
-			return m.start("release", config{})
-		}
-		m.say(info, "Rilascio annullato: nessuna modifica.")
-		return nil
-	case m.naming:
-		switch s {
-		case "enter":
-			m.saveProfile()
-		case "esc":
-			m.naming = false
-			m.say(info, "Salvataggio annullato.")
-		default:
-			var cmd tea.Cmd
-			m.name, cmd = m.name.Update(k)
-			return cmd
-		}
-		return nil
+	case m.q != nil:
+		return m.answerKey(k)
 	case m.picker:
 		m.pickerKey(s)
 		return nil
@@ -346,8 +411,11 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	case "f3":
 		m.setCollapsed(!m.collapsed)
 	case "f5":
+		if m.b.refresh != nil {
+			m.b.refresh()
+		}
 		m.reload()
-		m.say(info, "Stato aggiornato ora; senza [F5] si aggiorna da solo ogni secondo.")
+		m.say(info, "Rilettura richiesta; senza [F5] lo stato si aggiorna da solo ogni secondo.")
 	case "f6":
 		m.dhcp, m.dnsAuto, m.edited = true, true, false
 		m.loaded = slices.IndexFunc(m.profiles, func(p profile) bool { return p.DHCP && p.DNSAuto })
@@ -356,12 +424,20 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return m.dhcpOp("release")
 	case "f8":
 		return m.dhcpOp("renew")
+	case "f9":
+		return m.toggleAdapter()
 	case "f10":
 		return m.requestApply()
 	case "ctrl+s":
 		m.askName()
 	case "ctrl+n":
 		m.newProfile()
+	case "ctrl+r":
+		m.askRename()
+	case "ctrl+o":
+		m.askFile(false)
+	case "ctrl+x":
+		m.askFile(true)
 	case "tab":
 		m.move(1)
 	case "shift+tab":
@@ -404,6 +480,10 @@ func (m *model) fieldKey(k tea.KeyMsg) tea.Cmd {
 	}
 	if m.focus == fList || m.focus == fSearch {
 		items := m.items()
+		if s == "delete" && m.focus == fList { // in the search box Canc edits the text
+			m.askDelete()
+			return nil
+		}
 		switch s {
 		case "up":
 			m.cursor = max(0, m.cursor-1)
@@ -541,7 +621,8 @@ func (m *model) mouse(e tea.MouseMsg) tea.Cmd {
 var keyTypes = map[string]tea.KeyType{
 	"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab, "shift+tab": tea.KeyShiftTab, "space": tea.KeySpace,
 	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight, "home": tea.KeyHome,
-	"end": tea.KeyEnd, "backspace": tea.KeyBackspace, "ctrl+s": tea.KeyCtrlS, "ctrl+c": tea.KeyCtrlC, "ctrl+n": tea.KeyCtrlN,
+	"end": tea.KeyEnd, "backspace": tea.KeyBackspace, "delete": tea.KeyDelete, "ctrl+s": tea.KeyCtrlS, "ctrl+c": tea.KeyCtrlC,
+	"ctrl+n": tea.KeyCtrlN, "ctrl+r": tea.KeyCtrlR, "ctrl+o": tea.KeyCtrlO, "ctrl+x": tea.KeyCtrlX,
 	"f2": tea.KeyF2, "f3": tea.KeyF3, "f5": tea.KeyF5, "f6": tea.KeyF6, "f7": tea.KeyF7, "f8": tea.KeyF8,
 	"f9": tea.KeyF9, "f10": tea.KeyF10,
 }
@@ -642,10 +723,15 @@ func (m *model) draft() (config, focus, error) {
 	return c, 0, nil
 }
 
-// requestApply applies a valid draft to the destination at once.
+// requestApply applies a valid draft to the destination at once. It asks first when the
+// change would also remove values outside the form or cut a remote session.
 func (m *model) requestApply() tea.Cmd {
-	if m.sel() == nil {
+	n := m.sel()
+	if n == nil {
 		m.say(bad, "Scheda «"+m.selName()+"» non presente: scegliere la destinazione con [F2] prima di applicare.")
+		return nil
+	}
+	if !m.canChange() {
 		return nil
 	}
 	c, f, err := m.draft()
@@ -654,13 +740,48 @@ func (m *model) requestApply() tea.Cmd {
 		m.setFocus(f)
 		return nil
 	}
-	return m.start("apply", c)
+	if !replacesAddress(c, n) || len(n.Extra) == 0 && len(n.Remote) == 0 {
+		return m.start("apply", c)
+	}
+	var lines [][2]string
+	if len(n.Extra) > 0 {
+		lines = append(lines, [2]string{"Rimuove", strings.Join(n.Extra, " · ")})
+	}
+	if len(n.Remote) > 0 {
+		lines = append(lines, risk(n))
+	}
+	m.ask(question{text: "Applicare a «" + n.Name + "»?", yes: "Applica [F10]", key: "f10", cancel: "Applicazione annullata: nessuna modifica.",
+		info: append(lines, [2]string{"Dopo", c.describe()})[:2], do: func(string) tea.Cmd { return m.start("apply", c) }}, "")
+	return nil
+}
+
+// replacesAddress tells whether applying c rewrites the addresses and gateways of n
+// (netsh "set address" in IPConfig.ps1), which also drops the extra ones.
+func replacesAddress(c config, n *nic) bool {
+	if c.DHCP {
+		return !n.DHCP
+	}
+	gw := ""
+	if c.Gateway.IsValid() {
+		gw = c.Gateway.String()
+	}
+	return n.DHCP || len(n.Extra) > 0 || n.Address != c.Address.String() || n.Gateway != gw
+}
+
+// matches tells whether Windows reports what was applied.
+func matches(c config, n *nic) bool {
+	if c.DHCP != n.DHCP || c.DNSAuto != n.DNSAuto || !c.DNSAuto && strings.Join(addrList(c.DNS), ", ") != strings.Join(n.DNS, ", ") {
+		return false
+	}
+	return c.DHCP || !replacesAddress(c, n)
 }
 
 var opNames = map[string][2]string{
 	"apply":   {"Applicazione", "non riuscita"},
 	"release": {"Rilascio del lease", "non riuscito"},
 	"renew":   {"Rinnovo del lease", "non riuscito"},
+	"enable":  {"Abilitazione", "non riuscita"},
+	"disable": {"Disabilitazione", "non riuscita"},
 }
 
 // start runs an operation on the destination; the outcome comes back as appliedMsg.
@@ -675,11 +796,21 @@ func (m *model) start(op string, c config) tea.Cmd {
 			err = b.release(id)
 		case "renew":
 			err = b.renew(id)
+		case "enable", "disable":
+			err = b.enable(id, op == "enable")
 		default:
 			err = b.apply(id, c)
 		}
 		return appliedMsg{id, op, c, err}
 	}
+}
+
+// now is the first line under a question about the adapter: its state, or the session at risk.
+func now(n *nic) [2]string {
+	if len(n.Remote) > 0 {
+		return risk(n)
+	}
+	return [2]string{"Ora", n.describe()}
 }
 
 // dhcpOp releases (after a confirmation: the adapter is left without IPv4) or renews the lease.
@@ -692,10 +823,30 @@ func (m *model) dhcpOp(op string) tea.Cmd {
 		m.say(bad, "DHCP disattivato su «"+n.Name+"»: [F6] e [F10] per passare al DHCP.")
 	case n.Status != "Up":
 		m.say(bad, "«"+n.Name+"» non ha link: rilascio e rinnovo non sono possibili.")
+	case !m.canChange():
 	case op == "release":
-		m.confirmRelease = true
+		m.ask(question{text: "Rilasciare il lease DHCP di «" + n.Name + "»?", yes: "Conferma [F7]", key: "f7", cancel: "Rilascio annullato: nessuna modifica.",
+			info: [][2]string{now(n), {"Dopo", "nessun IPv4 su questa scheda finché non si rinnova [F8]"}},
+			do:   func(string) tea.Cmd { return m.start("release", config{}) }}, "")
 	default:
 		return m.start(op, config{})
+	}
+	return nil
+}
+
+// toggleAdapter enables the adapter at once, or disables it after a confirmation.
+func (m *model) toggleAdapter() tea.Cmd {
+	n := m.sel()
+	switch {
+	case n == nil:
+		m.say(bad, "Scheda «"+m.selName()+"» non presente: scegliere la destinazione con [F2].")
+	case !m.canChange():
+	case n.Status == "Disabled":
+		return m.start("enable", config{})
+	default:
+		m.ask(question{text: "Disabilitare «" + n.Name + "»?", yes: "Disabilita [F9]", key: "f9", cancel: "Disabilitazione annullata: nessuna modifica.",
+			info: [][2]string{now(n), {"Dopo", "nessuna connessione su questa scheda finché non si riabilita [F9]"}},
+			do:   func(string) tea.Cmd { return m.start("disable", config{}) }}, "")
 	}
 	return nil
 }
@@ -717,8 +868,16 @@ func (m *model) applied(msg appliedMsg) {
 		m.say(good, fmt.Sprintf("Lease rinnovato su «%s»: %s da %s.", name, n.Address, n.DHCPServer))
 	case msg.op == "renew":
 		m.say(bad, "Rinnovo su «"+name+"» senza lease. Ora: "+n.describe()+".")
+	case msg.op == "enable" && n.Status == "Disabled", msg.op == "disable" && n.Status != "Disabled":
+		m.say(bad, "Windows non riporta la modifica: «"+name+"» risulta "+linkText(n)+".")
+	case msg.op == "enable":
+		m.say(good, "Scheda «"+name+"» abilitata: "+linkText(n)+".")
+	case msg.op == "disable":
+		m.say(good, "Scheda «"+name+"» disabilitata: nessuna connessione finché non si riabilita [F9].")
 	case n == nil:
 		m.say(bad, "Scheda «"+name+"» non più presente dopo l'applicazione.")
+	case !matches(msg.c, n):
+		m.say(bad, "Applicato a «"+name+"», ma Windows riporta valori diversi. Ora: "+n.describe()+extra(n)+".")
 	case msg.c.DHCP && !n.leased():
 		m.awaitLease = msg.id
 		m.say(good, "DHCP attivato su «"+name+"»: lease non ancora acquisito. Ora: "+n.describe()+".")
@@ -727,19 +886,158 @@ func (m *model) applied(msg appliedMsg) {
 	}
 }
 
+func linkText(n *nic) string {
+	s, _ := linkStatus(n)
+	return strings.ToLower(s)
+}
+
+func extra(n *nic) string {
+	if len(n.Extra) == 0 {
+		return ""
+	}
+	return " · altri " + strings.Join(n.Extra, ", ")
+}
+
+// askName saves the draft under a name: the loaded one updates it, another makes a new
+// profile (also a copy of the loaded one).
 func (m *model) askName() {
 	if _, f, err := m.draft(); err != nil {
 		m.say(bad, "Non salvabile, "+err.Error())
 		m.setFocus(f)
 		return
 	}
-	m.naming = true
-	m.name.SetValue("")
+	name := ""
 	if m.loaded >= 0 && !m.profiles[m.loaded].Template {
-		m.name.SetValue(m.profiles[m.loaded].Name)
+		name = m.profiles[m.loaded].Name
 	}
-	m.name.CursorEnd()
-	m.name.Focus()
+	m.ask(question{text: "Nome del profilo", yes: "Salva [Invio]", key: "enter", input: true, cancel: "Salvataggio annullato.", do: m.saveProfile}, name)
+}
+
+// named is the profile called name, case aside, other than skip; -1 when there is none.
+func (m *model) named(name string, skip int) int {
+	for i, p := range m.profiles {
+		if i != skip && strings.EqualFold(p.Name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+// highlighted is the profile under the list cursor; -1 with the focus elsewhere.
+func (m *model) highlighted() int {
+	items := m.items()
+	if m.focus != fList && m.focus != fSearch || m.collapsed || len(items) == 0 {
+		m.say(note, "Scegliere il profilo nell'elenco [Esc], poi ripetere il tasto.")
+		return -1
+	}
+	return items[min(m.cursor, len(items)-1)]
+}
+
+func (m *model) askRename() {
+	i := m.highlighted()
+	if i < 0 {
+		return
+	}
+	old := m.profiles[i].Name
+	m.ask(question{text: "Nuovo nome di «" + old + "»", yes: "Rinomina [Invio]", key: "enter", input: true, cancel: "Nome invariato.",
+		do: func(name string) tea.Cmd {
+			switch {
+			case name == "":
+				m.say(bad, "Nome vuoto: profilo «"+old+"» invariato.")
+			case m.named(name, i) >= 0:
+				m.say(bad, "Esiste già un profilo «"+name+"»: «"+old+"» invariato.")
+			default:
+				m.profiles[i].Name = name
+				m.keep("Profilo «" + old + "» rinominato in «" + name + "»")
+			}
+			return nil
+		}}, old)
+}
+
+func (m *model) askDelete() {
+	i := m.highlighted()
+	if i < 0 {
+		return
+	}
+	name := m.profiles[i].Name
+	m.ask(question{text: "Eliminare il profilo «" + name + "»?", yes: "Elimina [Canc]", key: "delete", cancel: "Profilo non eliminato.",
+		info: [][2]string{{"Dopo", "il profilo non è più nell'elenco; la rete non cambia"}},
+		do: func(string) tea.Cmd {
+			m.profiles = slices.Delete(m.profiles, i, i+1)
+			switch {
+			case m.loaded == i:
+				m.loaded = -1
+			case m.loaded > i:
+				m.loaded--
+			}
+			m.cursor = max(0, min(m.cursor, len(m.items())-1))
+			m.keep("Profilo «" + name + "» eliminato")
+			return nil
+		}}, "")
+}
+
+// askFile exports the profiles to a new file, or imports the ones of a file that are valid
+// and not already in the list.
+func (m *model) askFile(export bool) {
+	if export && m.preview {
+		m.say(note, "Anteprima: l'esportazione non scrive file.")
+		return
+	}
+	text, yes, cancel := "Importare i profili dal file", "Importa [Invio]", "Importazione annullata."
+	if export {
+		text, yes, cancel = "Esportare i profili nel nuovo file", "Esporta [Invio]", "Esportazione annullata."
+	}
+	path := "DaScript-IPConfig-profili.json"
+	if docs, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0); err == nil {
+		path = filepath.Join(docs, path)
+	}
+	m.ask(question{text: text, yes: yes, key: "enter", input: true, cancel: cancel, do: func(path string) tea.Cmd {
+		if path == "" {
+			m.say(bad, "Indicare il percorso del file.")
+		} else if export {
+			m.export(path)
+		} else {
+			m.importFrom(path)
+		}
+		return nil
+	}}, path)
+}
+
+func (m *model) export(path string) {
+	if err := exportProfiles(path, m.profiles); err != nil {
+		m.say(bad, "Esportazione non riuscita: "+err.Error())
+		return
+	}
+	m.say(good, fmt.Sprintf("%d profili esportati in %s.", len(m.profiles), path))
+}
+
+func (m *model) importFrom(path string) {
+	ps, err := importProfiles(path)
+	if err != nil {
+		m.say(bad, "Importazione non riuscita: "+err.Error())
+		return
+	}
+	var added, present, invalid int
+	for _, p := range ps {
+		switch {
+		case p.check() != nil:
+			invalid++
+		case m.named(p.Name, -1) >= 0:
+			present++
+		default:
+			m.profiles = append(m.profiles, p)
+			added++
+		}
+	}
+	msg := fmt.Sprintf("%d profili importati da %s", added, path)
+	if present+invalid > 0 {
+		msg += fmt.Sprintf(" (%d già presenti e %d non validi, saltati)", present, invalid)
+	}
+	if added == 0 {
+		m.say(note, msg+".")
+		return
+	}
+	m.keep(msg)
 }
 
 // newProfile starts an empty manual draft; Ctrl+S then saves it under a name.
@@ -754,11 +1052,11 @@ func (m *model) newProfile() {
 }
 
 // saveProfile stores the draft under a name; a profile with the same name is replaced.
-func (m *model) saveProfile() {
-	name := strings.TrimSpace(m.name.Value())
+func (m *model) saveProfile(name string) tea.Cmd {
 	if name == "" {
 		m.say(bad, "Indicare un nome per il profilo.")
-		return
+		m.askName()
+		return nil
 	}
 	c, _, _ := m.draft()
 	p := profile{Name: name, DHCP: c.DHCP, DNSAuto: c.DNSAuto, DNS: addrList(c.DNS)}
@@ -774,12 +1072,9 @@ func (m *model) saveProfile() {
 	} else {
 		m.profiles, m.loaded = append(m.profiles, p), len(m.profiles)
 	}
-	m.naming, m.edited, m.fresh = false, false, false
-	extra := ""
-	if m.preview {
-		extra = " (anteprima: solo in memoria)"
-	}
-	m.say(good, "Profilo «"+name+"» "+verb+extra+". Rete non modificata.")
+	m.edited, m.fresh = false, false
+	m.keep("Profilo «" + name + "» " + verb + ", rete non modificata")
+	return nil
 }
 
 type pick struct {
@@ -821,14 +1116,15 @@ func (m *model) pickerKey(s string) {
 		m.say(note, "Destinazione per questa sessione: «"+m.selName()+"». Bozza invariata.")
 	case "p", "P":
 		m.preferred = items[m.pickCursor].id
-		extra := ""
-		if m.preview {
-			extra = " Anteprima: non salvata."
-		}
-		m.say(note, "«"+m.names[m.preferred]+"» è la scheda predefinita di DaScript; priorità di Windows invariate."+extra)
+		m.keep("«" + m.names[m.preferred] + "» è la scheda predefinita di DaScript; priorità di Windows invariate")
 	case "v", "V":
 		m.showVirtual = !m.showVirtual
 		m.pickCursor = 0
+		state := "nascoste"
+		if m.showVirtual {
+			state = "visibili"
+		}
+		m.keep("Schede virtuali " + state)
 	case "esc", "f2":
 		m.picker = false
 	}

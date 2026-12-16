@@ -14,19 +14,23 @@ import (
 // form, "" when the interface has none.
 type nic struct {
 	ID, Name, Description, MAC, Speed string
-	Virtual                           bool
+	Virtual, Wireless                 bool
 	Status                            string // Up, Disconnected, Disabled, Unknown
 	DHCP                              bool
 	Address, Gateway                  string
+	Extra                             []string // further addresses and gateways: a manual apply replaces them
 	DNSAuto                           bool
 	DNS                               []string
 	DHCPServer                        string
 	LeaseObtained, LeaseExpires       time.Time
 	WaitingSince                      time.Time // DHCP enabled with link up and no lease yet
+	Remote                            []string  // inbound remote sessions through this adapter, e.g. "RDP 192.0.2.5"
 }
 
 type snapshot struct {
 	Host     string
+	Elevated bool      // changes are possible
+	ReadAt   time.Time // zero: now
 	Adapters []nic
 }
 
@@ -42,14 +46,14 @@ type config struct {
 // profile is an entry of the list. A template holds only the start of an address
 // and the prefix proposed when the operator does not type one.
 type profile struct {
-	Name     string
-	Template bool
-	DHCP     bool
-	Address  string
-	Prefix   int
-	Gateway  string
-	DNSAuto  bool
-	DNS      []string
+	Name     string   `json:"name"`
+	Template bool     `json:"template,omitempty"`
+	DHCP     bool     `json:"dhcp,omitempty"`
+	Address  string   `json:"address,omitempty"`
+	Prefix   int      `json:"prefix,omitempty"`
+	Gateway  string   `json:"gateway,omitempty"`
+	DNSAuto  bool     `json:"dnsAuto,omitempty"`
+	DNS      []string `json:"dns,omitempty"`
 }
 
 var apipa = netip.MustParsePrefix("169.254.0.0/16")
