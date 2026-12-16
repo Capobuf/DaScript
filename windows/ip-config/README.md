@@ -52,10 +52,10 @@ Dopo ogni operazione lo stato viene riletto e l'esito riporta i valori effettivi
 
 Solo la scheda indicata, solo IPv4, e solo la parte che cambia (modo, indirizzo e gateway, DNS). Prima di ogni modifica il worker ricontrolla privilegi, GUID e MAC della scheda.
 
-- IPv4: `netsh interface ipv4 set address` (`source=dhcp`, oppure `source=static` con indirizzo, maschera e `gateway` o `none`). Con IP manuale sostituisce indirizzi e gateway della scheda: se ce ne sono altri oltre a quelli del modulo (mostrati come *Altri*), `F10` chiede conferma elencando cosa rimuove.
+- IPv4: `netsh interface ipv4 set address` (`source=dhcp`, oppure `source=static` con indirizzo, maschera e `gateway` o `none`). Con IP manuale sostituisce indirizzi e gateway della scheda: se ce ne sono altri oltre a quelli del modulo (mostrati come *Altri*), `F10` chiede conferma elencando cosa rimuove. Con IP manuale e link attivo attende fino a 10 secondi il controllo di Windows sugli indirizzi duplicati: se l'indirizzo risulta `Duplicate` l'esito segnala il conflitto e i DNS non vengono modificati.
 - DNS: `netsh interface ipv4 set dnsservers` / `add dnsservers`, mantenendo l'impostazione di registrazione DNS esistente.
 - Lease: metodi `ReleaseDHCPLease` e `RenewDHCPLease` di `Win32_NetworkAdapterConfiguration`. Scheda: `Enable-NetAdapter` / `Disable-NetAdapter`.
-- Se una sessione RDP (porta configurata) o SSH (22) in ingresso passa dalla scheda, applicazione, rilascio e disattivazione chiedono conferma indicandola. Gli strumenti di assistenza che si collegano in uscita non sono riconosciuti: valutare prima di cambiare la scheda in uso.
+- Se una sessione RDP (porta configurata) o SSH (22) in ingresso via IPv4 passa dalla scheda, applicazione, rilascio e disattivazione chiedono conferma indicandola. Gli strumenti di assistenza che si collegano in uscita non sono riconosciuti: valutare prima di cambiare la scheda in uso.
 
 Metriche, priorità di Windows, IPv6 e le altre schede restano invariati.
 
@@ -71,7 +71,7 @@ Metriche, priorità di Windows, IPv6 e le altre schede restano invariati.
 
 ## Da validare
 
-Conferma solo per rilascio, disattivazione e applicazioni che rimuovono valori extra o interrompono sessioni remote; aggiornamento ogni secondo; `F7`/`F8`/`F9`; `Ctrl+R`, `Canc`, `Ctrl+O`, `Ctrl+X` per i profili; prefisso proposto `/24`; gateway fuori subnet rifiutato (Windows lo consente con un avviso). I tasti vanno provati anche nella console classica (conhost) e in Windows Terminal, dove alcune combinazioni possono essere intercettate.
+Conferma solo per rilascio, disattivazione e applicazioni che rimuovono valori extra o interrompono sessioni remote; aggiornamento ogni secondo; `F7`/`F8`/`F9`; segnalazione del conflitto IP (due dispositivi con lo stesso indirizzo); `Ctrl+R`, `Canc`, `Ctrl+O`, `Ctrl+X` per i profili; prefisso proposto `/24`; gateway fuori subnet rifiutato (Windows lo consente con un avviso). I tasti vanno provati anche nella console classica (conhost) e in Windows Terminal, dove alcune combinazioni possono essere intercettate.
 
 ## Compatibilità
 

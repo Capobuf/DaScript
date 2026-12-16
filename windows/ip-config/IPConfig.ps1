@@ -47,7 +47,7 @@ function Get-StaticDns([string]$Guid) {
     if ($reg -and $reg.PSObject.Properties['NameServer']) { $reg.NameServer -split '[,\s]+' | Where-Object { $_ } }
 }
 
-# Inbound RDP and SSH sessions, by local address: changing that adapter can cut them.
+# Inbound RDP and SSH sessions over IPv4, by local address: changing that adapter can cut them.
 function Get-RemoteSessions {
     $rdp = 3389
     $key = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -ErrorAction SilentlyContinue
@@ -56,9 +56,9 @@ function Get-RemoteSessions {
     # Same data as Get-NetTCPConnection, which takes about 40 times longer on every read.
     foreach ($c in [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections()) {
         $port = $c.LocalEndPoint.Port
-        if ([string]$c.State -ne 'Established' -or ($port -ne $rdp -and $port -ne 22)) { continue }
+        if ([string]$c.State -ne 'Established' -or $c.LocalEndPoint.AddressFamily -ne 'InterNetwork' -or ($port -ne $rdp -and $port -ne 22)) { continue }
         $kind = if ($port -eq $rdp) { 'RDP' } else { 'SSH' }
-        $sessions[($c.LocalEndPoint.Address.ToString() -replace '%.*$')] += @("$kind $($c.RemoteEndPoint.Address)")
+        $sessions[$c.LocalEndPoint.Address.ToString()] += @("$kind $($c.RemoteEndPoint.Address)")
     }
     $sessions
 }
@@ -70,11 +70,9 @@ function Get-State {
     foreach ($i in @(Get-NetIPInterface -AddressFamily IPv4)) { $ipv4[[int]$i.InterfaceIndex] = $i }
     $addresses = @{}
     $owner = @{}
-    foreach ($a in @(Get-NetIPAddress)) {
+    foreach ($a in @(Get-NetIPAddress -AddressFamily IPv4)) {
         $owner[$a.IPAddress] = [int]$a.InterfaceIndex
-        if ($a.IPAddress -notlike '*:*') {
-            $addresses[[int]$a.InterfaceIndex] += @(@{ cidr = "$($a.IPAddress)/$($a.PrefixLength)"; origin = [string]$a.PrefixOrigin })
-        }
+        $addresses[[int]$a.InterfaceIndex] += @(@{ cidr = "$($a.IPAddress)/$($a.PrefixLength)"; origin = [string]$a.PrefixOrigin })
     }
     $gateways = @{}
     foreach ($r in @(Get-NetRoute -AddressFamily IPv4)) {
@@ -141,7 +139,7 @@ function Get-Target($Request) {
     if (-not (Test-Admin)) { throw 'servono privilegi di amministratore: nessuna modifica' }
     $n = @(Get-NetAdapter | Where-Object { [string]$_.InterfaceGuid -eq $Request.id })
     if ($n.Count -ne 1 -or [string]$n[0].Status -eq 'Not Present') { throw 'scheda non presente: nessuna modifica' }
-    if ([string]$n[0].MacAddress -ne [string]$Request.mac) { throw "la scheda non corrisponde più (MAC $($n[0].MacAddress)): nessuna modifica" }
+    if ([string]$n[0].MacAddress -ne [string]$Request.mac) { throw "la scheda non corrisponde piu' (MAC $($n[0].MacAddress)): nessuna modifica" }
     $n[0]
 }
 
@@ -162,6 +160,17 @@ function Set-IPv4($Request) {
         $gw = if ($Request.gateway) { $Request.gateway } else { 'none' }
         Invoke-Netsh interface ipv4 set address "name=$i" source=static "address=$($Request.address)" "mask=$($Request.mask)" "gateway=$gw"
         $address = $true
+    }
+    # With link up Windows checks a static address for duplicates (Tentative until done): a conflict leaves it unusable.
+    if (-not $Request.dhcp -and [string]$n.Status -eq 'Up') {
+        # Bounded wait: Windows does not report how long the IPv4 check lasts.
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        do {
+            $state = [string](Get-NetIPAddress -InterfaceIndex $i -IPAddress $Request.address -ErrorAction SilentlyContinue).AddressState
+            if ($state -ne 'Tentative') { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($state -eq 'Duplicate') { throw "indirizzo $($Request.address) applicato ma in conflitto con un altro dispositivo in rete (Duplicate): DNS non modificati" }
     }
 
     $static = @(Get-StaticDns $n.InterfaceGuid)

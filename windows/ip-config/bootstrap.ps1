@@ -18,8 +18,13 @@ $ErrorActionPreference = 'Stop'
 
 # Pinned release: build.ps1 -Release rewrites this block. Every file is checked against its SHA256.
 # --- release ---
-$Release = ''
-$Sha256 = @{}
+$Release = 'ip-config-v1.0.0'
+$Sha256 = @{
+    'DaScript-IPConfig-386.exe' = '878D4788D4D63B71A4586F62A84EEBB965FB46BAAA2F674CCF315EBE046F301C'
+    'DaScript-IPConfig-amd64.exe' = '62074629053CFD21D913CBAAFE248276025498BA3564273CF3059A5A53236B73'
+    'DaScript-IPConfig-arm64.exe' = 'B557F65EE73F3358BB474B1BBCB5A5EAA3F5A5F0E9EAC0494BC6A65D331A03B5'
+    'IPConfig.ps1' = '9A3CDC2E166ABEB66E79002E94871F644EFE5420899622ABE73FC84C404A80B8'
+}
 # --- end release ---
 
 function Save-ReleaseFile {
