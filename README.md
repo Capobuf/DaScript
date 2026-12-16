@@ -27,6 +27,7 @@ Dopo l'avvio riuscito con il comando sopra, la sessione PowerShell interattiva s
 | Script | Funzione | Stato |
 | --- | --- | --- |
 | [Aggiornamenti Windows](windows/windows-update/README.md) | Cerca, installa e verifica aggiornamenti Windows; gestisce riavvii e ripresa automatica | Prima versione |
+| [IP Config](windows/ip-config/README.md) | Profili IPv4, cambio rapido DHCP/statico e diagnostica della scheda | Anteprima dell'interfaccia |
 
 ## Piattaforme
 
