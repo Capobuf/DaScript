@@ -1,0 +1,38 @@
+# Every push to main: checks, build and publication of DaScript v0.0.<run number>.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write # create and delete releases
+
+# One run at a time; a run is never cancelled mid-publication. A newer push waits (an older
+# waiting run is replaced by it), so numbers may skip.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell # Windows PowerShell 5.1, as on the field
+    env:
+      VERSION: 0.0.${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: .\tools\test.ps1
+      - name: Build
+        run: .\tools\build.ps1 -Version $env:VERSION
+      - name: Publish
+        run: .\tools\publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -Repository $env:GITHUB_REPOSITORY

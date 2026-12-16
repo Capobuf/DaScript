@@ -2,7 +2,7 @@
 
 Installa gli aggiornamenti Windows per categoria tramite le API native **Windows Update Agent (WUA)** e la sorgente già configurata (Windows Update, Microsoft Update o WSUS). Un task temporaneo `SYSTEM` riavvia quando WUA lo richiede e riprende al boot, fino a due scansioni consecutive senza aggiornamenti idonei. A fine esecuzione non resta nulla di DaScript sul sistema.
 
-- `bootstrap.ps1`: scarica una release fissata e verificata, poi avvia il worker.
+- `bootstrap.ps1`: scarica il pacchetto dell'ultima release DaScript e avvia il worker.
 - `WindowsUpdate.ps1`: worker e orchestrazione (Windows PowerShell 5.1).
 - `tui/`: interfaccia console `DaScript-WindowsUpdate.exe` (Go, Bubble Tea); componenti comuni in [`ui/`](../../ui).
 
@@ -16,7 +16,7 @@ irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-upd
 
 L'esecuzione parte subito, senza domande: su PC con tutte le categorie tranne l'upgrade a Windows 11, su Server con i soli ordinari. **L'avvio autorizza riavvii automatici senza preavviso e la chiusura forzata delle applicazioni**: salvare il lavoro prima. Su Windows Server serve `-AllowServerReboot` (comando sotto), altrimenti l'avvio si ferma senza modifiche.
 
-Un'unica schermata mostra categorie (in alto a sinistra), macchina (host, IPv4 e MAC dell'interfaccia della route predefinita, edizione, release, build), fase corrente, aggiornamento in corso con KB e posizione, barra, tempo trascorso, contatori (installati, in coda, esclusi, errori non risolti, riavvii verificati) e attività. La barra riporta solo la percentuale reale di WUA per l'aggiornamento corrente; quando WUA non la fornisce scorre senza percentuale.
+Un'unica schermata mostra categorie (in alto a sinistra), macchina (host, IPv4 e MAC dell'interfaccia della route predefinita, edizione, release, build), fase corrente, aggiornamento in corso con KB e posizione, barra, tempo trascorso, contatori (installati, in coda, esclusi, errori non risolti, riavvii verificati), attività e, in basso a destra, la versione in esecuzione (es. `v0.0.12`, assente nelle build locali). La barra riporta solo la percentuale reale di WUA per l'aggiornamento corrente; quando WUA non la fornisce scorre senza percentuale.
 
 | Tasto | Azione |
 | --- | --- |
@@ -25,7 +25,7 @@ Un'unica schermata mostra categorie (in alto a sinistra), macchina (host, IPv4 e
 | `S`, poi `S` | arresto: l'installazione in corso viene completata, poi nessun altro aggiornamento o riavvio |
 | `Invio` | chiude la schermata finale |
 
-Una categoria disattivata non avvia altri aggiornamenti (quello in corso si completa); una riattivata rientra in coda nello stesso passaggio. La scelta vale per l'esecuzione, anche dopo i riavvii, e non tocca le policy Windows Update. `Esc`, `Ctrl+C` e `Q` non chiudono il monitor. Nella console classica il pulsante di chiusura è disattivato durante l'esecuzione; se il monitor si chiude comunque (scheda di Windows Terminal chiusa, processo terminato, logoff) il worker lo tratta come un arresto. Il riavvio pianificato non conta come chiusura: dopo il boot il monitor si riapre al login dello stesso operatore (nessun autologon, nessuna credenziale salvata); finché nessuno accede l'esecuzione prosegue da sola. Rilanciando il comando durante un'esecuzione attiva si riapre il monitor senza avviarne un'altra.
+Una categoria disattivata non avvia altri aggiornamenti (quello in corso si completa); una riattivata rientra in coda nello stesso passaggio. La scelta vale per l'esecuzione, anche dopo i riavvii, e non tocca le policy Windows Update. `Esc`, `Ctrl+C` e `Q` non chiudono il monitor. Nella console classica il pulsante di chiusura è disattivato durante l'esecuzione; se il monitor si chiude comunque (scheda di Windows Terminal chiusa, processo terminato, logoff) il worker lo tratta come un arresto. Il riavvio pianificato non conta come chiusura: dopo il boot il monitor si riapre al login dello stesso operatore (nessun autologon, nessuna credenziale salvata); finché nessuno accede l'esecuzione prosegue da sola. Rilanciando il comando durante un'esecuzione attiva si riapre il monitor senza avviarne un'altra. Worker ed eseguibile vengono copiati in `%ProgramData%` all'avvio: l'esecuzione, anche dopo i riavvii, resta sulla versione con cui è partita, anche se nel frattempo esce una release nuova.
 
 Al termine resta la schermata finale con l'esito reale; sopra, nello scrollback della console, la cronologia completa: attività, installati, non installati, esclusi con motivo, errori. `Invio` chiude. Il motore è già fermo e la pulizia non attende la chiusura.
 
@@ -35,7 +35,7 @@ Avvio non interattivo (categorie e, su Server, consenso espliciti):
 & ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-update/bootstrap.ps1'))) -Categories Ordinary,Drivers -AllowServerReboot
 ```
 
-Anteprima con dati simulati (nessuna elevazione, WUA, task, file runtime o riavvio): stesso comando con `-Preview`, oppure da una build locale `.\DaScript-WindowsUpdate.exe preview --scenario client|win10|server|errors|blocked`.
+Anteprima con dati simulati (nessuna elevazione, WUA, task, file runtime o riavvio): stesso comando con `-Preview`, oppure da una build locale (`.\tools\build.ps1`) `.\windows\windows-update\DaScript-WindowsUpdate.exe preview --scenario client|win10|server|errors|blocked`.
 
 Durante un'esecuzione, da PowerShell amministratore:
 
@@ -74,7 +74,7 @@ A esecuzione conclusa (anche con stop o errore) il worker rimuove i due task, `s
 
 ## Sicurezza del bootstrap
 
-`irm | iex` esegue con privilegi amministrativi il `bootstrap.ps1` presente su `main`: chi controlla il repository controlla il codice eseguito. Il bootstrap scarica solo i file della release indicata al suo interno e ne verifica lo SHA256 prima di eseguirli; con hash diverso si ferma senza modifiche. Per fissare anche il bootstrap, usare l'URL di un commit (`.../DaScript/<commit>/windows/windows-update/bootstrap.ps1`) oppure scaricarlo, leggerlo ed eseguirlo da disco. Da sessione elevata la cartella temporanea è accessibile solo a SYSTEM e Administrators.
+`irm | iex` esegue con privilegi amministrativi il `bootstrap.ps1` presente su `main`. Il bootstrap scarica via HTTPS `DaScript-WindowsUpdate-<amd64|arm64|386>.zip` dall'ultima release (`releases/latest/download/`), lo estrae in una cartella temporanea, controlla che contenga `DaScript-WindowsUpdate.exe` e `WindowsUpdate.ps1` e avvia il worker; download fallito, ZIP illeggibile o incompleto fermano l'avvio senza modifiche. Il pacchetto non ha una verifica crittografica separata: l'avvio si affida a GitHub e al controllo del repository (chi controlla `main` e le release controlla il codice eseguito). Da sessione elevata la cartella temporanea è accessibile solo a SYSTEM e Administrators. Prima della prima release automatica il download fallisce con un messaggio: usare l'avvio locale.
 
 ## Compatibilità
 
@@ -86,14 +86,10 @@ Progettata, sulla base della documentazione Microsoft, per Windows 10 e 11 (anch
 
 ## Sviluppo e test
 
-Build (richiede Go, versione in [`go.mod`](../../go.mod); build riproducibili): `.\build.ps1` crea `dist\` e copia l'eseguibile nativo accanto a `WindowsUpdate.ps1` per l'uso locale (`.\WindowsUpdate.ps1` oppure `-Categories ...`). Per una release: `.\build.ps1 -Release windows-update-vX.Y.Z`, caricare `dist\*` nella release GitHub con quel tag e pubblicare su `main` il `bootstrap.ps1` aggiornato.
+Avvio locale dalla radice del repository (richiede Go, versione in [`go.mod`](../../go.mod)): `.\tools\build.ps1` compila `DaScript-WindowsUpdate.exe` accanto a `WindowsUpdate.ps1`, poi `.\windows\windows-update\WindowsUpdate.ps1` (oppure `-Categories ...`). Le release si pubblicano da sole a ogni push su `main` (vedi il [README principale](../../README.md#versioni-e-release)).
 
 ```powershell
-go test ./...
-```
-
-```powershell
-Get-ChildItem .\tests\*.ps1 | ForEach-Object { powershell -NoProfile -ExecutionPolicy Bypass -File $_.FullName; if ($LASTEXITCODE) { throw $_.Name } }
+.\tools\test.ps1
 ```
 
 I test PowerShell caricano solo le funzioni del worker con oggetti WUA, job e download sintetici: non installano aggiornamenti, non registrano task e non riavviano. `Test-UpdateLifecycle.ps1` richiede una PowerShell elevata (mutex riservati agli amministratori). I test Go leggono stati prodotti dal vero `Save-State`. Restano da collaudare su VM con snapshot: installazioni e riavvii reali, ripresa al boot, Server, Windows 10 → 11, WSUS, UWF, RDP.

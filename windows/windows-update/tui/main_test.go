@@ -350,3 +350,58 @@ func TestPreviewStopCompletesCurrentInstall(t *testing.T) {
 		t.Fatalf("stop ended as %s with %d installed, %d reboots", m.st.Status, len(m.st.Installed), m.st.Reboots)
 	}
 }
+
+// The build version closes the footer at 80 columns, in the monitor, in the preview after
+// its simulated restart and on the final screen; local builds show none.
+func TestFooterVersion(t *testing.T) {
+	defer func(v string) { ui.Version = v }(ui.Version)
+	last := func(view string) string {
+		lines := strings.Split(view, "\n")
+		return ansiStrip(lines[len(lines)-1])
+	}
+	monitor := func() string {
+		m := newModel(fixed(load(t, "running.json")), false)
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.poll()
+		return m.View()
+	}
+	ui.Version = ""
+	if strings.Contains(last(monitor()), "v0.") {
+		t.Fatal("local build shows a version")
+	}
+
+	ui.Version = "0.0.1"
+	b, _ := newPreview("client")
+	resumed := newModel(b, true)
+	resumed.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for !resumed.poll() && (resumed.st == nil || resumed.st.Reboots == 0) {
+	}
+	final := newModel(fixed(load(t, "final.json")), false)
+	final.poll()
+	for name, view := range map[string]string{
+		"monitor": monitor(), "preview after restart": resumed.View(),
+		"final": strings.TrimSuffix(final.finalOutput(80, 24), "\x1b[0m\x1b[?25l"),
+	} {
+		view = strings.ReplaceAll(view, "\r\n", "\n")
+		footer := last(view)
+		if !strings.HasSuffix(footer, "v0.0.1") || !strings.Contains(footer, "Arresta") && !strings.Contains(footer, "Chiudi") {
+			t.Fatalf("%s: footer without keys and version: %q", name, footer)
+		}
+		if strings.Count(view, "v0.0.1") != 1 {
+			t.Fatalf("%s: version shown outside the footer", name)
+		}
+	}
+}
+
+func ansiStrip(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b {
+			for i++; i < len(s) && (s[i] < '@' || s[i] > '~' || s[i] == '['); i++ {
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return strings.TrimRight(b.String(), " ")
+}

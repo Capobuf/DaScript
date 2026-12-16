@@ -6,6 +6,7 @@
 //	monitor --state PATH --worker PATH  exit 0 = run ended, final screen left on the console
 //	preview [--scenario client|win10|server|errors|blocked]
 //	                                    simulated data only: no elevation, WUA, files, tasks or restarts
+//	version                             prints the release version (empty in local builds)
 //
 // Exit 4: the console cannot host the UI. Exit 6: a monitor is already open for this run.
 package main
@@ -33,8 +34,12 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "uso: check | monitor | preview")
+		fmt.Fprintln(os.Stderr, "uso: check | monitor | preview | version")
 		return exitError
+	}
+	if args[0] == "version" {
+		fmt.Println(ui.Version)
+		return exitOK
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	statePath := fs.String("state", "", "")

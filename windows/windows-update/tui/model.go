@@ -549,7 +549,12 @@ func eventLine(e wuEvent, cw int) string {
 		text.Render(ui.Truncate(e.Message, max(0, cw-17)))
 }
 
+// footer is the key line with the build version at its right end.
 func (m *model) footer(cw int) string {
+	return ui.WithVersion(m.keyLine(cw-ui.VersionWidth()), cw)
+}
+
+func (m *model) keyLine(cw int) string {
 	keys := func(pairs ...string) string {
 		var parts []string
 		for i := 0; i+1 < len(pairs); i += 2 {

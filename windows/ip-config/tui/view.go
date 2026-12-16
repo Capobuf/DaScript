@@ -852,5 +852,8 @@ func (m *model) footer(cw int) []line {
 	default:
 		k = m.keys(cw, "Campo", "↑↓ Tab", "Salva", "Ctrl+S", "Nuovo", "Ctrl+N", "Elenco", "Esc")
 	}
-	return []line{outcome, k, m.fkeys(cw)}
+	// The build version closes the function-key bar; appended text leaves the click spans in place.
+	fk := m.fkeys(cw - ui.VersionWidth())
+	fk.text = ui.WithVersion(fk.text, cw)
+	return []line{outcome, k, fk}
 }

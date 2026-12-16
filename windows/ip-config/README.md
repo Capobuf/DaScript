@@ -9,19 +9,19 @@ Configurazione IPv4 sul campo da un'unica schermata console: quale scheda si sta
 
 Da Windows PowerShell 5.1. Senza privilegi di amministratore le schede si leggono ma non si modificano: in alto compare `SOLA LETTURA` e ogni modifica viene rifiutata con il motivo.
 
-- **Dal bootstrap** (eseguibile precompilato e verificato con SHA256, nessuna installazione di Go). Disponibile solo dopo la pubblicazione di una release fissata con `build.ps1 -Release`; finché non c'è, il bootstrap si ferma con un messaggio.
+- **Dal bootstrap** (pacchetto dell'ultima release, nessuna installazione di Go). Scarica `DaScript-IPConfig-<amd64|arm64|386>.zip` da `releases/latest/download/`, lo estrae in una cartella temporanea, controlla che contenga eseguibile e worker e li avvia; al termine la cartella viene rimossa, le preferenze restano. Prima della prima release automatica il download fallisce con un messaggio. Il pacchetto non ha una verifica crittografica separata: l'avvio si affida a GitHub e al controllo del repository.
 
   ```powershell
   irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/ip-config/bootstrap.ps1' | iex
   ```
 
   Anteprima: `& ([scriptblock]::Create((irm '<stesso URL>'))) -Preview`.
-- **Avvio locale** dal repository: `.\windows\ip-config\build.ps1` (richiede Go, versione in [`go.mod`](../../go.mod)) copia `DaScript-IPConfig.exe` accanto allo script, poi `.\windows\ip-config\IPConfig.ps1` (oppure `-Preview`).
+- **Avvio locale** dalla radice del repository: `.\tools\build.ps1` (richiede Go, versione in [`go.mod`](../../go.mod)) compila `DaScript-IPConfig.exe` accanto allo script, poi `.\windows\ip-config\IPConfig.ps1` (oppure `-Preview`).
 - **Anteprima senza compilare**: `go run ./windows/ip-config/tui preview`. Schede, lease e operazioni simulati: nessuna elevazione, nessuna modifica, nessuna preferenza scritta.
 
 ## Uso
 
-In alto: nome PC, scheda di destinazione con MAC, `[predefinita]`, stato (`LINK ATTIVO`, `CAVO SCOLLEGATO`, per il Wi-Fi `NON CONNESSA`, `DISABILITATA`, `SCHEDA ASSENTE`, `STATO SCONOSCIUTO`) e velocità. A sinistra i profili con ricerca; a destra stato, configurazione da applicare e azioni; in basso ultimo esito e tasti validi. Lo stato si rilegge da solo ogni secondo, senza toccare bozza e focus. I riquadri colorati sono verde a posto, ambra in attesa o da verificare, rosso problema (anche lampeggiante), sempre con il testo. Funzionano anche clic e rotellina.
+In alto: nome PC, scheda di destinazione con MAC, `[predefinita]`, stato (`LINK ATTIVO`, `CAVO SCOLLEGATO`, per il Wi-Fi `NON CONNESSA`, `DISABILITATA`, `SCHEDA ASSENTE`, `STATO SCONOSCIUTO`) e velocità. A sinistra i profili con ricerca; a destra stato, configurazione da applicare e azioni; in basso ultimo esito, tasti validi e, a destra della barra dei tasti funzione, la versione in esecuzione (es. `v0.0.12`, assente nelle build locali). Lo stato si rilegge da solo ogni secondo, senza toccare bozza e focus. I riquadri colorati sono verde a posto, ambra in attesa o da verificare, rosso problema (anche lampeggiante), sempre con il testo. Funzionano anche clic e rotellina.
 
 | Tasto | Azione |
 | --- | --- |
@@ -80,11 +80,7 @@ L'eseguibile richiede Windows 10 / Server 2016 o successivi ([requisiti di Go](h
 ## Test
 
 ```powershell
-go test ./windows/ip-config/...
+.\tools\test.ps1
 ```
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\ip-config\tests\Test-Bootstrap.ps1
-```
-
-I test Go percorrono da tastiera i flussi dell'anteprima, le conferme, la sola lettura, i profili, le preferenze (anche file illeggibile) e import/export; uno avvia il worker reale in sola lettura (`-short` lo salta). Il test del bootstrap non scarica nulla. Le modifiche reali alle schede (DHCP ↔ statico, lease, abilitazione) non sono ancora state collaudate: farlo su una VM con due schede, secondo la verifica di accettazione della issue.
+Esegue anche i test di Windows Update; solo IP Config: `go test ./windows/ip-config/...` e `.\windows\ip-config\tests\Test-Bootstrap.ps1`. I test Go percorrono da tastiera i flussi dell'anteprima, le conferme, la sola lettura, i profili, le preferenze (anche file illeggibile) e import/export; uno avvia il worker reale in sola lettura (`-short` lo salta). Il test del bootstrap usa pacchetti locali e non scarica nulla. Le modifiche reali alle schede (DHCP ↔ statico, lease, abilitazione) non sono ancora state collaudate: farlo su una VM con due schede, secondo la verifica di accettazione della issue.

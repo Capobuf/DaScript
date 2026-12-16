@@ -543,3 +543,34 @@ func TestScreenSizes(t *testing.T) {
 	h.press("/")
 	h.expect("PROFILI")
 }
+
+// The build version closes the function-key bar without covering keys or their clicks;
+// local builds show none.
+func TestFooterVersion(t *testing.T) {
+	defer func(v string) { ui.Version = v }(ui.Version)
+	h := newHarness(t)
+	h.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if strings.Contains(h.screen(), "v0.") {
+		t.Fatal("local build shows a version")
+	}
+	ui.Version = "0.0.1"
+	for _, size := range [][2]int{{80, 24}, {120, 32}} {
+		h.m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		lines := strings.Split(strings.TrimRight(h.screen(), "\n "), "\n")
+		bar := strings.TrimRight(lines[len(lines)-1], " ")
+		if !strings.HasSuffix(bar, "v0.0.1") || !strings.Contains(bar, "Scheda [F2]") || strings.Count(h.screen(), "v0.0.1") != 1 {
+			t.Fatalf("%v: bar %q", size, bar)
+		}
+	}
+	h.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	h.press("/", "192.168", "enter", "192.0.2.80/24")
+	h.click("DHCP [F6]", 1)
+	if !h.m.dhcp {
+		t.Fatal("a key of the bar no longer reacts to a click")
+	}
+	// A pending question replaces the bar, version included: nothing else to read there.
+	h.press("f2", "up", "enter", "f7") // Ethernet: DHCP with link, so F7 asks first
+	if h.m.q == nil || strings.Contains(h.screen(), "v0.0.1") {
+		t.Fatal("version shown under a question")
+	}
+}

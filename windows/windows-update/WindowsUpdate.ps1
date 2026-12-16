@@ -31,6 +31,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $script:StateVersion = 7
+# Release of this copy: tools/build.ps1 writes it into the packaged worker; empty when run from source.
+$script:DaScriptVersion = ''
 $script:TaskName = 'DaScript-WindowsUpdate'
 $script:MonitorTaskName = 'DaScript-WindowsUpdate-Monitor'
 $script:Root = Join-Path $env:ProgramData 'DaScript\WindowsUpdate'
@@ -1090,7 +1092,7 @@ function Invoke-Start {
             ParentCreated=[bool]$parentCreated; CleanupError=''
         }
         $script:State = $state
-        Write-Log ('Avvio. Categorie: ' + (@($selected | ForEach-Object { $script:CategoryLabels[$_] }) -join ', ') + '.')
+        Write-Log ('Avvio' + $(if ($script:DaScriptVersion) { " DaScript v$($script:DaScriptVersion)" }) + '. Categorie: ' + (@($selected | ForEach-Object { $script:CategoryLabels[$_] }) -join ', ') + '.')
         # Saved first, so any later failure is cleaned up by Remove-RunArtifacts.
         Save-State $state
         if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($script:WorkerPath)) {

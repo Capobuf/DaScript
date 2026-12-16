@@ -85,6 +85,7 @@ $script:WorkerLockName = 'Local\DaScript-tests-worker-' + [Guid]::NewGuid().ToSt
 $script:TaskName = 'Unused-test-task'
 $script:MonitorTaskName = 'Unused-test-monitor'
 $script:StateVersion = 7
+$script:DaScriptVersion = '0.0.7'
 $script:TerminalStates = @('Completed', 'CompletedWithExclusions', 'CompletedWithErrors', 'Blocked', 'Stopped')
 $script:AllCategories = @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
 $script:CategoryLabels = @{
@@ -408,6 +409,7 @@ try {
     Assert-True ($null -ne $worker -and $worker.Principal.UserId -eq 'SYSTEM' -and @($worker.Trigger).Count -eq 2) 'Worker task definition.'
     Assert-True ($worker.Action.Arguments -like '*-Action Worker*' -and -not $script:tasks.ContainsKey($script:MonitorTaskName)) 'Unexpected task set for a non-interactive start.'
     Assert-True ([IO.File]::Exists($script:WorkerPath)) 'Worker copy missing.'
+    Assert-True (@($saved.Events)[0].Message -like 'Avvio DaScript v0.0.7. Categorie: *') 'Release version not in the start event.'
     $shown = $script:statusShown
     Invoke-Start
     Assert-True ((Get-State).RunId -eq $saved.RunId -and $script:statusShown -eq $shown + 1) 'A second start overwrote or ignored the active run.'

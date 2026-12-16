@@ -3,6 +3,7 @@
 //
 //	(no arguments)  this PC: reading without elevation, changes only as administrator
 //	preview         simulated interfaces only: no elevation, network changes or saved settings
+//	version         prints the release version (empty in local builds)
 package main
 
 import (
@@ -18,9 +19,13 @@ import (
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Println(ui.Version)
+		return 0
+	}
 	preview := len(args) == 1 && args[0] == "preview"
 	if len(args) > 0 && !preview {
-		fmt.Fprintln(os.Stderr, "uso: DaScript-IPConfig.exe [preview]")
+		fmt.Fprintln(os.Stderr, "uso: DaScript-IPConfig.exe [preview | version]")
 		return 1
 	}
 	var b backend

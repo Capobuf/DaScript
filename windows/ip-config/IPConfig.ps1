@@ -21,10 +21,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Release of this copy: tools/build.ps1 writes it into the packaged worker; empty when run from source.
+$DaScriptVersion = ''
 
 if (-not $Serve) {
     $exe = Join-Path $PSScriptRoot 'DaScript-IPConfig.exe'
-    if (-not (Test-Path -LiteralPath $exe)) { throw 'DaScript-IPConfig.exe non trovato accanto a IPConfig.ps1: eseguire build.ps1 oppure avviare bootstrap.ps1.' }
+    if (-not (Test-Path -LiteralPath $exe)) { throw 'DaScript-IPConfig.exe non trovato accanto a IPConfig.ps1: eseguire tools\build.ps1 oppure avviare bootstrap.ps1.' }
     if ($Preview) { & $exe preview } else { & $exe }
     if ($LASTEXITCODE -ne 0) { throw "DaScript IP Config terminato con codice $LASTEXITCODE." }
     return
