@@ -17,6 +17,7 @@ L'esecuzione parte subito, con **riavvii automatici e chiusura forzata delle app
 | Script | Funzione | Stato |
 | --- | --- | --- |
 | [Aggiornamenti Windows](windows/windows-update/README.md) | Installa gli aggiornamenti Windows per categoria; gestisce riavvii, ripresa e pulizia | v2 in sviluppo |
+| [IP Config](windows/ip-config/README.md) | Profili IPv4, cambio rapido DHCP/statico e diagnostica della scheda | Funzionamento reale da collaudare; release non ancora pubblicata |
 
 ## Piattaforme
 

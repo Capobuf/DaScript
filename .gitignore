@@ -1,3 +1,6 @@
 # Build output of windows/windows-update/build.ps1
 windows/windows-update/dist/
 windows/windows-update/DaScript-WindowsUpdate.exe
+# Build output of windows/ip-config/build.ps1
+windows/ip-config/dist/
+windows/ip-config/DaScript-IPConfig.exe
