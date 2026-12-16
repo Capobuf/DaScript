@@ -1,0 +1,139 @@
+{
+    "Version":  7,
+    "RunId":  "0123456789abcdef0123456789abcdef",
+    "Status":  "CompletedWithErrors",
+    "Phase":  "CompletedWithErrors",
+    "Message":  "Alcuni aggiornamenti non sono stati installati: vedere gli errori.",
+    "UpdatedUtc":  "2026-12-05T10:28:01.8090258Z",
+    "StartedUtc":  "2026-12-05T09:46:01.5965866Z",
+    "Machine":  {
+                    "Host":  "PC-TEST",
+                    "IPv4":  "192.0.2.10",
+                    "MAC":  "00:00:5E:00:53:01",
+                    "Edition":  "Windows 11 Pro",
+                    "Release":  "24H2",
+                    "Build":  "26100.2894"
+                },
+    "IsServer":  false,
+    "AllowServerReboot":  false,
+    "AvailableCategories":  [
+                                {
+                                    "Key":  "Ordinary",
+                                    "Label":  "Ordinari"
+                                },
+                                {
+                                    "Key":  "Optional",
+                                    "Label":  "Facoltativi"
+                                },
+                                {
+                                    "Key":  "Drivers",
+                                    "Label":  "Driver"
+                                },
+                                {
+                                    "Key":  "Firmware",
+                                    "Label":  "Firmware / BIOS"
+                                },
+                                {
+                                    "Key":  "FeatureUpdate",
+                                    "Label":  "Feature update"
+                                }
+                            ],
+    "Categories":  [
+                       "Ordinary",
+                       "Drivers"
+                   ],
+    "EmptyScans":  0,
+    "Reboots":  1,
+    "RebootRequests":  1,
+    "RebootBootId":  "",
+    "RebootRequestedUtc":  "",
+    "RebootCommitted":  false,
+    "ConsecutiveErrors":  0,
+    "LastError":  "",
+    "ActiveOperation":  "",
+    "OperationBootId":  "",
+    "OperationStartedUtc":  "",
+    "OperationProcessId":  0,
+    "Progress":  null,
+    "StopRequested":  false,
+    "StopReason":  "",
+    "Windows11UpgradeOffered":  false,
+    "Windows11UpgradeStatus":  "NotRequested",
+    "Queue":  [
+
+              ],
+    "Installed":  [
+                      {
+                          "Id":  "a:1",
+                          "Title":  "Aggiornamento A (KB0000001)",
+                          "KB":  "KB0000001"
+                      }
+                  ],
+    "Skipped":  [
+                    {
+                        "Id":  "d:1",
+                        "Title":  "Anteprima D",
+                        "KB":  "",
+                        "Category":  "Optional",
+                        "Reason":  "Categoria disattivata: Facoltativi"
+                    }
+                ],
+    "Failures":  [
+                     {
+                         "Id":  "c:1",
+                         "Title":  "Aggiornamento C",
+                         "KB":  "KB0000003",
+                         "Stage":  "Install",
+                         "Reason":  "Result=4; HRESULT=0x80070643",
+                         "Attempts":  1,
+                         "Resolved":  false
+                     }
+                 ],
+    "Events":  [
+                   {
+                       "Seq":  1,
+                       "Time":  "2026-12-05T10:28:01.6782369Z",
+                       "Level":  "INFO",
+                       "Message":  "Avvio. Categorie: Ordinari, Driver."
+                   },
+                   {
+                       "Seq":  2,
+                       "Time":  "2026-12-05T10:28:01.6839051Z",
+                       "Level":  "SCAN",
+                       "Message":  "Ricerca aggiornamenti."
+                   },
+                   {
+                       "Seq":  3,
+                       "Time":  "2026-12-05T10:28:01.6854025Z",
+                       "Level":  "OK",
+                       "Message":  "Installato: Aggiornamento A (KB0000001)"
+                   },
+                   {
+                       "Seq":  4,
+                       "Time":  "2026-12-05T10:28:01.6854025Z",
+                       "Level":  "SKIP",
+                       "Message":  "Anteprima D - Categoria disattivata: Facoltativi"
+                   },
+                   {
+                       "Seq":  5,
+                       "Time":  "2026-12-05T10:28:01.7105155Z",
+                       "Level":  "ERROR",
+                       "Message":  "Installazione non riuscita: Aggiornamento C - Result=4; HRESULT=0x80070643"
+                   },
+                   {
+                       "Seq":  6,
+                       "Time":  "2026-12-05T10:28:01.7507586Z",
+                       "Level":  "INST",
+                       "Message":  "Installazione: Aggiornamento B (KB0000002)"
+                   },
+                   {
+                       "Seq":  7,
+                       "Time":  "2026-12-05T10:28:01.7994457Z",
+                       "Level":  "ERROR",
+                       "Message":  "Alcuni aggiornamenti non sono stati installati: vedere gli errori."
+                   }
+               ],
+    "EventSeq":  7,
+    "ParentCreated":  false,
+    "CleanupError":  ""
+}

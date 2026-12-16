@@ -1,0 +1,5 @@
+# Output of tools/build.ps1: local UIs next to their worker, release packages in dist/
+windows/*/DaScript-*.exe
+/dist/
+# Output of the former per-script build.ps1
+windows/*/dist/

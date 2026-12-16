@@ -1,60 +1,72 @@
 #Requires -Version 5.1
+<#
+.SYNOPSIS
+    Downloads the latest DaScript Windows Update package from GitHub Releases and starts it.
+.DESCRIPTION
+    irm 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-update/bootstrap.ps1' | iex
+    With parameters:
+    & ([scriptblock]::Create((irm '<same URL>'))) -Categories Ordinary,Drivers -AllowServerReboot
+    & ([scriptblock]::Create((irm '<same URL>'))) -Preview
+    Trust rests on GitHub and on control of the repository: the package is not checked separately.
+#>
 [CmdletBinding()]
 param(
+    # Unattended start: Ordinary, Optional, Drivers, Firmware, FeatureUpdate, Windows11.
+    [string[]]$Categories,
     [switch]$AllowServerReboot,
-    [switch]$NoMonitor,
-    [switch]$KeepConsole,
-    [ValidateSet('Ask', 'Allow', 'Skip')]
-    [string]$Windows11Upgrade = 'Ask'
+    # Simulated screens only: no elevation, Windows Update, tasks or restarts.
+    [switch]$Preview
 )
 
 $ErrorActionPreference = 'Stop'
-# Follow the latest worker published on main at each new launch.
-$workerUrl = 'https://raw.githubusercontent.com/Capobuf/DaScript/main/windows/windows-update/WindowsUpdate.ps1'
 
+# Native architecture, also from a 32-bit PowerShell on 64-bit Windows.
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$package = @{ AMD64 = 'amd64'; ARM64 = 'arm64'; x86 = '386' }[$arch]
+if (-not $package) { throw "Architettura non supportata: $arch." }
+$package = "DaScript-WindowsUpdate-$package.zip"
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Open Windows PowerShell as Administrator.'
-}
-if (-not $AllowServerReboot) {
-    $productType = (Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType
-    if ($productType -notin 1, 2, 3) { throw 'Unable to determine whether this computer is a Windows client or server.' }
-    if ($productType -in 2, 3) {
-        if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or
-            [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
-            throw 'Unattended start on Windows Server requires -AllowServerReboot.'
-        }
-        Write-Warning 'Automatic restarts interrupt services and forcibly close applications. Save all work before continuing.'
-        try { $answer = Read-Host 'Autorizzi i riavvii automatici del server? [s/N]' }
-        catch { throw 'Cannot read the initial choice. Specify -AllowServerReboot to authorize unattended server restarts.' }
-        if (([string]$answer).Trim() -ine 's') {
-            throw 'Server restarts were not authorized. No updates were started.'
-        }
-        $AllowServerReboot = $true
-    }
-}
-$uri = [Uri]$workerUrl
-if ($uri.Scheme -ne 'https') { throw 'HTTPS is required.' }
-$download = Join-Path $env:TEMP ('DaScript-WindowsUpdate-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+$elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $Preview -and -not $elevated) { throw 'Aprire Windows PowerShell come amministratore.' }
+
+# PowerShell 5.1 on older .NET defaults may not offer TLS 1.2, which GitHub requires.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$staging = Join-Path ([IO.Path]::GetTempPath()) ('DaScript-' + [Guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $staging)
 try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $uri -UseBasicParsing -OutFile $download
-
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $download, '-Action', 'Start', '-Windows11Upgrade', $Windows11Upgrade)
-    if ($AllowServerReboot) { $arguments += '-AllowServerReboot' }
-    if ($NoMonitor) { $arguments += '-NoMonitor' }
-    & $powershell @arguments
-    if ($LASTEXITCODE -ne 0) { throw "DaScript Windows Update returned exit code $LASTEXITCODE." }
-} finally {
-    if (Test-Path -LiteralPath $download) {
-        Remove-Item -LiteralPath $download -Force
+    if ($elevated) {
+        # Downloaded files must not be swapped by non-elevated processes before they run.
+        & "$env:SystemRoot\System32\icacls.exe" $staging /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Impossibile proteggere la cartella temporanea.' }
     }
-}
-
-# Exit only after successful startup and cleanup, in an interactive console with a monitor.
-if (-not $KeepConsole -and -not $NoMonitor -and $Host.Name -eq 'ConsoleHost' -and
-    [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
-    [Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0) {
-    exit 0
+    $zip = Join-Path $staging $package
+    $uri = "https://github.com/Capobuf/DaScript/releases/latest/download/$package"
+    try { Invoke-WebRequest -Uri $uri -UseBasicParsing -OutFile $zip }
+    catch { throw "Download di $package non riuscito ($($_.Exception.Message)). Se nessuna release DaScript e' ancora pubblicata, usare l'avvio locale del README. Nessuna modifica." }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { [IO.Compression.ZipFile]::ExtractToDirectory($zip, $staging) }
+    catch { throw "Pacchetto $package non valido ($($_.Exception.GetBaseException().Message)). Nessuna modifica." }
+    Remove-Item -LiteralPath $zip -Force
+    $exe = Join-Path $staging 'DaScript-WindowsUpdate.exe'
+    $script = Join-Path $staging 'WindowsUpdate.ps1'
+    foreach ($file in @($exe, $script)) {
+        if (-not [IO.File]::Exists($file)) { throw "Pacchetto $package incompleto: manca $(Split-Path -Leaf $file). Nessuna modifica." }
+    }
+    if ($Preview) {
+        & $exe preview
+        return
+    }
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-RemoveSource')
+    # -File passes each value as a string; the worker splits the comma-separated list.
+    if ($Categories) { $arguments += @('-Categories', ($Categories -join ',')) }
+    if ($AllowServerReboot) { $arguments += '-AllowServerReboot' }
+    & $powershell @arguments
+    if ($LASTEXITCODE -ne 0) { throw "DaScript Windows Update terminato con codice $LASTEXITCODE." }
+} finally {
+    # Normally already removed by -RemoveSource. Never call exit here: it would close the console.
+    if (Test-Path -LiteralPath $staging) {
+        try { Remove-Item -LiteralPath $staging -Recurse -Force }
+        catch { Write-Warning "Cartella temporanea non rimossa: $staging ($($_.Exception.Message))" }
+    }
 }

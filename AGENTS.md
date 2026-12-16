@@ -26,13 +26,17 @@ DaScript è una raccolta di script operativi per MSP, sysadmin e tecnici IT. Gli
 
 ## Comportamento operativo
 - Gli script devono essere facili da lanciare, preferibilmente da **Windows PowerShell 5.1**, senza installare moduli di terze parti se non indispensabili.
+- Le interfacce console sono eseguibili Go (Bubble Tea, Lip Gloss, Bubbles) separati dalla logica PowerShell, distribuiti già compilati nei pacchetti delle release; un solo modulo Go alla radice, i componenti condivisi stanno in `ui/` e si estrae solo ciò che è realmente riutilizzato.
 - Per operazioni unattended, gestisci chiaramente elevazione, errori, esiti parziali, riavvio, ripresa, log, timeout e arresto operatore quando pertinenti. Non introdurre prompt che blocchino l'esecuzione.
 - Sii conservativo su azioni irreversibili o impattanti (riavvii dei server, cambi di policy, perdita di dati, cancellazioni). Richiedi autorizzazione esplicita per interventi ad alto impatto e non nascondere gli effetti.
-- Non incorporare credenziali, segreti o indirizzi privati. Evita esecuzione non verificata di codice scaricato da Internet. I bootstrap pubblici devono riferirsi a revisioni verificate.
+- Non incorporare credenziali, segreti o indirizzi privati. Evita esecuzione non verificata di codice scaricato da Internet. I bootstrap pubblici scaricano via HTTPS soltanto il pacchetto dell'ultima release automatica di questo repository e si fermano con un errore se manca o è incompleto.
 - Mantieni il codice leggibile e diretto; commenta **in inglese** soltanto le parti non ovvie. Evita commenti e messaggi riempitivi.
 
 ## Verifiche e consegna
 - Verifica sintassi, API utilizzate, versioni di Windows supportate dalla documentazione e flussi essenziali. Quando hai un ambiente Windows, testa **casi rappresentativi**, non ogni combinazione di versione/edizione; per script che riavviano o modificano lo stato, usa inizialmente una VM/snapshot e copri i percorsi critici (successo, errore, ripresa, stop) in proporzione ai rischi.
 - Non simulare test come se fossero esecuzioni reali. Se non puoi eseguire un collaudo, non fingere di averlo fatto: menzionalo **una sola volta dove serve**, non in ogni sezione o risposta. Se la documentazione ufficiale consente di confermare un comportamento, usala per motivare la compatibilità, senza attendere test impossibili su tutte le varianti.
-- Ogni script vive in una propria cartella sotto `windows/` con un README breve: scopo, prerequisiti, comando d'uso, opzioni, rischi e compatibilità basata sulla documentazione, con eventuali limiti o test rilevanti.
+- Ogni script vive in una propria cartella sotto `windows/` con un README breve: scopo, prerequisiti, comando d'uso, opzioni, rischi e compatibilità basata sulla documentazione, con eventuali limiti o test rilevanti. La cartella contiene anche il worker PowerShell (con la riga `$DaScriptVersion = ''`), `bootstrap.ps1`, `tui/` e `tests/`; lo script va aggiunto a `$Scripts` in `tools/build.ps1`.
+- Il `README.md` principale mostra sempre, per ogni script, i comandi `irm` che avviano l'ultima release (avvio e anteprima): aggiornali quando aggiungi, rinomini o rimuovi uno script.
+- I test in `tests/` non modificano il sistema e girano con `tools/test.ps1`, in locale e nel workflow.
+- Versione globale: a ogni push su `main` l'unico workflow pubblica `v0.0.N` (`N` = numero di esecuzione) per tutti gli script. Niente commit di versione, versioni per script o canali separati; i tag `v0.0.*` sono riservati al workflow. Le modifiche passano da branch temporanei.
 - Mantieni le modifiche limitate allo scopo richiesto. Aggiorna la documentazione solo quando cambia il comportamento e segnala eventuali limitazioni rimaste.
