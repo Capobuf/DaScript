@@ -22,7 +22,6 @@ jobs:
         shell: powershell # Windows PowerShell 5.1, as on the field
     env:
       VERSION: 0.0.${{ github.run_number }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,4 +34,6 @@ jobs:
       - name: Build
         run: .\tools\build.ps1 -Version $env:VERSION
       - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }} # only here: tests and build run without it
         run: .\tools\publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -Repository $env:GITHUB_REPOSITORY

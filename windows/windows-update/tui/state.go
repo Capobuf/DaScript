@@ -12,23 +12,18 @@ import (
 
 // wuState mirrors the state.json written by WindowsUpdate.ps1 (Save-State). Read-only here.
 type wuState struct {
-	RunId, Status, Phase, Message string
-	UpdatedUtc, StartedUtc        string
-	Machine                       wuMachine
-	IsServer                      bool
-	AvailableCategories           []wuCategory
-	Categories                    []string
-	EmptyScans, Reboots           int
-	RebootCommitted               bool
-	ActiveOperation               string
-	Progress                      *wuProgress
-	StopRequested                 bool
-	StopReason                    string
-	Windows11UpgradeStatus        string
-	Queue, Skipped                []wuItem
-	Installed, Failures           []wuItem
-	Events                        []wuEvent
-	LastError, CleanupError       string
+	Status, Phase, Message string
+	UpdatedUtc, StartedUtc string
+	Machine                wuMachine
+	AvailableCategories    []wuCategory
+	Categories             []string
+	EmptyScans, Reboots    int
+	ActiveOperation        string
+	Progress               *wuProgress
+	StopRequested          bool
+	Queue, Skipped         []wuItem
+	Installed, Failures    []wuItem
+	Events                 []wuEvent
 }
 
 type wuMachine struct{ Host, IPv4, MAC, Edition, Release, Build string }

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/sys/windows"
@@ -117,15 +116,6 @@ type model struct {
 	resultAt    time.Time
 }
 
-func newInput(placeholder string) textinput.Model {
-	t := textinput.New()
-	t.Prompt, t.Placeholder = "", placeholder
-	t.TextStyle, t.PlaceholderStyle = st.field, st.fieldDim
-	t.Cursor.Style, t.Cursor.TextStyle = ui.S.Accent, st.field
-	t.Cursor.SetMode(cursor.CursorStatic)
-	return t
-}
-
 func newModel(b backend, s settings, preview bool) *model {
 	initLooks()
 	m := &model{lastForm: fMode, b: b, preview: preview, preferred: s.Preferred, showVirtual: s.ShowVirtual, profiles: s.Profiles,
@@ -133,8 +123,8 @@ func newModel(b backend, s settings, preview bool) *model {
 	if s.Preferred != "" {
 		m.names[s.Preferred] = s.PreferredName
 	}
-	m.search, m.address, m.gateway = newInput("nome o indirizzo"), newInput("es. 192.168.1.10/24"), newInput("nessuno")
-	m.dns, m.answer = newInput("nessuno"), newInput("")
+	m.search, m.address, m.gateway = ui.NewInput("nome o indirizzo"), ui.NewInput("es. 192.168.1.10/24"), ui.NewInput("nessuno")
+	m.dns, m.answer = ui.NewInput("nessuno"), ui.NewInput("")
 	m.reload()
 	m.selID = s.Preferred
 	if m.selID == "" { // the first physical adapter with link, else the first physical one
@@ -756,7 +746,8 @@ func (m *model) requestApply() tea.Cmd {
 }
 
 // replacesAddress tells whether applying c rewrites the addresses and gateways of n
-// (netsh "set address" in IPConfig.ps1), which also drops the extra ones.
+// (netsh "set address" in IPConfig.ps1), which also drops the extra ones. The worker decides
+// on its own reading of the adapter: tests/Test-ApplyIPv4.ps1 holds it to the same cases.
 func replacesAddress(c config, n *nic) bool {
 	if c.DHCP {
 		return !n.DHCP

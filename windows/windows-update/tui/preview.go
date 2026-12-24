@@ -71,8 +71,8 @@ func newPreview(scenario string) (backend, error) {
 		return backend{}, fmt.Errorf("scenario sconosciuto: %s (client, win10, server, errors, blocked)", scenario)
 	}
 	s := &sim{p: p, scenario: scenario, step: make(chan struct{}), ready: make(chan *wuState)}
-	s.st = wuState{RunId: "preview", Status: "Running", Phase: "Queued", StartedUtc: now(),
-		Machine: p.machine, IsServer: p.server, Categories: slices.Clone(p.defaults), Windows11UpgradeStatus: "NotRequested"}
+	s.st = wuState{Status: "Running", Phase: "Queued", StartedUtc: now(),
+		Machine: p.machine, Categories: slices.Clone(p.defaults)}
 	for _, k := range p.available {
 		s.st.AvailableCategories = append(s.st.AvailableCategories, wuCategory{k, previewLabels[k]})
 	}
@@ -147,7 +147,7 @@ func (s *sim) check() bool {
 		s.requeue()
 	}
 	if stop && !st.StopRequested {
-		st.StopRequested, st.StopReason = true, "Operator"
+		st.StopRequested = true
 		s.log("STOP", "Arresto richiesto dall'operatore.")
 	}
 	return st.StopRequested
@@ -242,11 +242,11 @@ func (s *sim) script() {
 		if !reboot {
 			continue
 		}
-		st.Status, st.RebootCommitted = "WaitingForReboot", true
+		st.Status = "WaitingForReboot"
 		s.log("BOOT", "Riavvio richiesto: Windows Update richiede un riavvio.")
 		st.Phase, st.Message = "Restart", "Windows Update richiede un riavvio."
 		s.show(4)
-		st.Status, st.RebootCommitted = "Running", false
+		st.Status = "Running"
 		st.Reboots++
 		s.log("BOOT", "Riavvio completato.")
 		st.Phase, st.Message = "Resume", ""
@@ -383,7 +383,6 @@ func (s *sim) complete() {
 	}
 	if s.p.win10 && slices.Contains(st.Categories, "Windows11") {
 		// The preview source never offers Windows 11.
-		st.Windows11UpgradeStatus = "NotOffered"
 		msg += " Windows 11 non offerto dalla sorgente configurata."
 		if failures == 0 {
 			status = "CompletedWithExclusions"

@@ -39,8 +39,9 @@ $text = [IO.File]::ReadAllText((Resolve-Path $source))
 Assert-True ($text -notmatch 'Read-Host|PauseAtEnd|Pulizia verificata') 'Prompt or cleanup success message in the worker.'
 
 # Replace external side effects; keep real state files, locks, callbacks and control flow.
-$script:testBootId = 'cimboot:100'
-function Assert-Administrator { }
+$realInitialize = (Get-Item Function:Initialize-Directory).ScriptBlock
+$bootA, $bootB, $bootOld = ('a', 'b', '0' | ForEach-Object { 'boot:' + ($_ * 32) })
+$script:testBootId = $bootA
 function Get-BootId { return $script:testBootId }
 function Get-SupportedPlatform { return $script:platform }
 function Get-MachineInfo { return [pscustomobject]@{ Host='TEST'; IPv4='192.0.2.10'; MAC='00:00:5E:00:53:01'; Edition='Windows 11 Pro'; Release='24H2'; Build='26100.1' } }
@@ -84,7 +85,9 @@ $script:ControlLockName = 'Local\DaScript-tests-control-' + [Guid]::NewGuid().To
 $script:WorkerLockName = 'Local\DaScript-tests-worker-' + [Guid]::NewGuid().ToString('N')
 $script:TaskName = 'Unused-test-task'
 $script:MonitorTaskName = 'Unused-test-monitor'
-$script:StateVersion = 7
+$script:StateVersion = 8
+$script:BootHive = [Microsoft.Win32.RegistryHive]::CurrentUser
+$script:BootKey = 'Software\DaScript-tests-' + [Guid]::NewGuid().ToString('N')
 $script:DaScriptVersion = '0.0.7'
 $script:TerminalStates = @('Completed', 'CompletedWithExclusions', 'CompletedWithErrors', 'Blocked', 'Stopped')
 $script:AllCategories = @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
@@ -101,7 +104,7 @@ $script:State = $null
 $Categories = $null
 $AllowServerReboot = $false
 $RemoveSource = $false
-$script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$false; IsWindows11=$true; Caption='Windows 11 Pro'; Version='10.0.26100' }
+$script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$false; IsWindows11=$true }
 $script:restarts = 0
 $script:restartExit = 0
 $script:rebootPending = $false
@@ -119,12 +122,12 @@ function New-TestState {
     }
     $script:sleepHook = $null
     $state = [pscustomobject]@{
-        Version=7; RunId=[Guid]::NewGuid().ToString('N'); Status='Running'; Phase='Queued'; Message=''; UpdatedUtc=''
+        Version=8; RunId=[Guid]::NewGuid().ToString('N'); Status='Running'; Phase='Queued'; Message=''; UpdatedUtc=''
         StartedUtc=[DateTime]::UtcNow.ToString('o'); Machine=(Get-MachineInfo); IsServer=$false; AllowServerReboot=$false
         AvailableCategories=@(New-CategoryList @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate')); Categories=@('Ordinary')
         EmptyScans=0; Reboots=0; RebootRequests=0; RebootBootId=''; RebootRequestedUtc=''; RebootCommitted=$false
-        ConsecutiveErrors=0; LastError=''; ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0
-        Progress=$null; StopRequested=$false; StopReason=''; Windows11UpgradeOffered=$false; Windows11UpgradeStatus='NotRequested'
+        ConsecutiveErrors=0; ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0
+        Progress=$null; StopRequested=$false; StopReason=''; Windows11UpgradeOffered=$false
         Queue=@(); Installed=@(); Skipped=@(); Failures=@(); Events=@(); EventSeq=0; ParentCreated=$false; CleanupError=''
     }
     $script:State = $state
@@ -174,6 +177,15 @@ try {
     $reader = [IO.File]::Open($script:StatePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
     try { $state.Phase = 'Scan'; Save-State $state } finally { $reader.Dispose() }
     Assert-True ((Get-State).Phase -eq 'Scan' -and [IO.File]::Exists($script:BackupPath)) 'State replacement failed with an open reader.'
+    # A reader without delete sharing blocks the replacement: the save waits for it, and reports one that never lets go.
+    $blocker = [IO.File]::Open($script:StatePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $script:sleepHook = { $blocker.Dispose() }
+    try { $state.Phase = 'Verify'; Save-State $state } finally { $blocker.Dispose() }
+    Assert-True ((Get-State).Phase -eq 'Verify') 'A momentary lock on the state lost the save.'
+    $script:sleepHook = $null
+    $blocker = [IO.File]::Open($script:StatePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try { Assert-Throws { Save-State $state } } finally { $blocker.Dispose() }
+    Assert-True (@(Get-ChildItem -LiteralPath $script:Root -Filter 'state.*.tmp').Count -eq 0) 'A failed save left its temporary file.'
 
     # Activity: tagged, numbered, no consecutive duplicates; the bounded list keeps numbering.
     $state = New-TestState
@@ -211,21 +223,21 @@ try {
     Request-Restart $state 'test'
     $saved = Get-State
     Assert-True ($saved.RebootCommitted -and $saved.Status -eq 'WaitingForReboot' -and $saved.RebootRequests -eq 1 -and $script:restarts -eq 1) 'Restart was not committed before shutdown.'
-    Assert-True ($saved.Reboots -eq 0 -and $saved.RebootBootId -eq 'cimboot:100') 'Restart counted before it happened, or boot to leave not recorded.'
+    Assert-True ($saved.Reboots -eq 0 -and $saved.RebootBootId -eq $bootA) 'Restart counted before it happened, or boot to leave not recorded.'
     Invoke-Stop
     Assert-True ((Get-State).Status -eq 'WaitingForReboot' -and [IO.File]::Exists($script:StopPath)) 'Late stop was not kept for the next boot.'
     Invoke-WorkerCore
     Assert-True ((Get-State).Status -eq 'WaitingForReboot') 'A pending restart was reported as stopped on the same boot.'
-    $script:testBootId = 'cimboot:200'
+    $script:testBootId = $bootB
     Invoke-WorkerCore
     $saved = Get-State
     Assert-True ($saved.Status -eq 'Stopped' -and $saved.Reboots -eq 1) 'Stop was not applied before resumed work, or the verified restart was not counted.'
-    $script:testBootId = 'cimboot:100'
+    $script:testBootId = $bootA
 
     $state = New-TestState
     $state.Status = 'WaitingForReboot'
     $state.RebootCommitted = $true
-    $state.RebootBootId = 'cimboot:100'
+    $state.RebootBootId = $bootA
     $state.RebootRequestedUtc = [DateTime]::UtcNow.AddMinutes(-20).ToString('o')
     Save-State $state
     Invoke-WorkerCore
@@ -254,13 +266,13 @@ try {
     # A WUA operation of unknown outcome blocks on the same boot; a new boot clears it before any work.
     $state = New-TestState
     $state.ActiveOperation = 'Install'
-    $state.OperationBootId = 'cimboot:100'
+    $state.OperationBootId = $bootA
     Save-State $state
     Invoke-WorkerCore
     Assert-True ((Get-State).Status -eq 'Blocked' -and (Get-State).ActiveOperation -eq 'Install') 'Uncertain installation resumed on the same boot.'
     $state = New-TestState
     $state.ActiveOperation = 'Scan'
-    $state.OperationBootId = 'cimboot:50'
+    $state.OperationBootId = $bootOld
     $state.Progress = New-TestProgress
     Save-State $state
     [IO.File]::WriteAllText($script:StopPath, 'stop')
@@ -288,18 +300,18 @@ try {
     $state = New-TestState
     $state.Status = 'WaitingForReboot'
     $state.RebootCommitted = $true
-    $state.RebootBootId = 'cimboot:100'
+    $state.RebootBootId = $bootA
     $state.RebootRequestedUtc = [DateTime]::UtcNow.ToString('o')
     Save-State $state
     (Open-MonitorLock).Dispose()
     Invoke-WorkerCore
     Assert-True ((Get-State).Status -eq 'WaitingForReboot') 'A stale lock stopped a run waiting for its restart.'
-    $script:testBootId = 'cimboot:200'
+    $script:testBootId = $bootB
     Invoke-WorkerCore
     $saved = Get-State
     Assert-True ($saved.Status -eq 'Running' -and -not $saved.StopRequested -and $saved.Reboots -eq 1 -and -not [IO.File]::Exists($script:MonitorLockPath)) 'Planned restart treated as a lost monitor.'
     Assert-True ((@($saved.Events | Where-Object { $_.Level -eq 'BOOT' }).Count -eq 1) -and (Get-EventText) -like '*Riavvio completato.*') 'Resume not reported.'
-    $script:testBootId = 'cimboot:100'
+    $script:testBootId = $bootA
 
     # Categories chosen in the monitor: validated, applied to queue and exclusions, kept in the state across restarts.
     $state = New-TestState
@@ -393,10 +405,10 @@ try {
     $state.Categories = @('Ordinary', 'Windows11')
     $target.IsWindows11 = $false
     Complete-UpdateRun $state $target
-    Assert-True ($state.Status -eq 'CompletedWithExclusions' -and $state.Windows11UpgradeStatus -eq 'NotOffered') 'An unavailable upgrade was classified as a failure.'
+    Assert-True ($state.Status -eq 'CompletedWithExclusions' -and $state.Message -like '*non offerto*') 'An unavailable upgrade was classified as a failure.'
     $state.Windows11UpgradeOffered = $true
     Complete-UpdateRun $state $target
-    Assert-True ($state.Status -eq 'CompletedWithErrors' -and $state.Windows11UpgradeStatus -eq 'NotCompleted') 'An offered but incomplete upgrade was reported as completed.'
+    Assert-True ($state.Status -eq 'CompletedWithErrors' -and $state.Message -like '*offerto ma non completato*') 'An offered but incomplete upgrade was reported as completed.'
 
     # Start without a monitor: explicit categories, SYSTEM task, no overwrite of an active run.
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
@@ -413,14 +425,27 @@ try {
     $shown = $script:statusShown
     Invoke-Start
     Assert-True ((Get-State).RunId -eq $saved.RunId -and $script:statusShown -eq $shown + 1) 'A second start overwrote or ignored the active run.'
+    # An ended run of uncertain outcome keeps its state on the same boot; a new boot of Windows lets a new run start.
+    $blocked = Get-State
+    $blocked.Status, $blocked.ActiveOperation, $blocked.OperationBootId = 'Blocked', 'Install', $bootA
+    $blocked.RebootCommitted, $blocked.RebootBootId = $true, $bootA
+    Save-State $blocked
+    $said = @(Invoke-Start 6>&1) -join ' '
+    Assert-True ((Get-State).RunId -eq $saved.RunId -and $script:statusShown -eq $shown + 2) 'An uncertain outcome was discarded on the same boot.'
+    Assert-True ($said -like '*esito incerto*riavviare*' -and $said -notlike '*gia'' attiva*') "An ended run was announced as active: $said"
+    $script:testBootId = $bootB
+    Invoke-Start
+    $restarted = Get-State
+    Assert-True ($restarted.RunId -ne $saved.RunId -and $restarted.Status -eq 'Running' -and -not $restarted.ActiveOperation -and -not $restarted.RebootCommitted) 'A new boot did not let a new run start.'
+    $script:testBootId = $bootA
     $Categories = $null
     Remove-Item -LiteralPath $script:Root -Recurse -Force
     Assert-Throws { Invoke-Start } '*specificare -Categories*'
-    $script:platform = [pscustomobject]@{ IsServer=$true; IsWindows10=$false; IsWindows11=$false; Caption='Windows Server 2022'; Version='10.0.20348' }
+    $script:platform = [pscustomobject]@{ IsServer=$true; IsWindows10=$false; IsWindows11=$false }
     $Categories = @('Ordinary')
     Assert-Throws { Invoke-Start } '*-AllowServerReboot*'
     Assert-True (-not (Test-Path -LiteralPath $script:StatePath)) 'Server start without consent changed the system.'
-    $script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$true; IsWindows11=$false; Caption='Windows 10 Pro'; Version='10.0.19045' }
+    $script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$true; IsWindows11=$false }
 
     # Start with a monitor: no questions, default categories (no Windows 11 upgrade), logon task, monitor opened.
     $realAvailable = (Get-Item Function:Test-MonitorAvailable).ScriptBlock
@@ -437,7 +462,7 @@ try {
     Set-Item Function:Test-MonitorAvailable $realAvailable
     Set-Item Function:Invoke-Monitor $realMonitor
     Remove-Item -LiteralPath $script:Root -Recurse -Force
-    $script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$false; IsWindows11=$true; Caption='Windows 11 Pro'; Version='10.0.26100' }
+    $script:platform = [pscustomobject]@{ IsServer=$false; IsWindows10=$false; IsWindows11=$true }
 
     $state = New-TestState
     Register-MonitorTask (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
@@ -520,6 +545,29 @@ try {
     Save-State $state
     Invoke-Worker
     Assert-True (-not (Test-Path -LiteralPath $script:Root) -and (Test-Path -LiteralPath (Split-Path -Parent $script:Root))) 'Terminal worker cleanup removed too little or a pre-existing parent.'
+
+    # Runtime folder: made for SYSTEM and Administrators only; one that grants or belongs to anybody else is refused.
+    $parent = Split-Path -Parent $script:Root
+    $sid = [Security.Principal.SecurityIdentifier]
+    Remove-Item -LiteralPath $parent -Recurse -Force
+    Assert-True (& $realInitialize) 'A new parent folder was not reported as created.'
+    foreach ($path in @($parent, $script:Root)) {
+        $acl = [IO.Directory]::GetAccessControl($path, 'Owner, Access')
+        $who = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object) -join ','
+        Assert-True ($acl.AreAccessRulesProtected -and $acl.GetOwner($sid).Value -eq 'S-1-5-32-544' -and $who -eq 'S-1-5-18,S-1-5-32-544') "Runtime folder open to others: $path ($who)."
+    }
+    Assert-True (-not (& $realInitialize)) 'An existing parent folder was reported as created.'
+    $acl = [IO.Directory]::GetAccessControl($script:Root, 'Access')
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid::new('S-1-5-32-545'), 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    [IO.Directory]::SetAccessControl($script:Root, $acl)
+    Assert-Throws { Assert-RuntimeFolder } '*non riservata*\WindowsUpdate. Potrebbe*'
+    Assert-Throws { & $realInitialize } '*non riservata*'
+    [IO.Directory]::Delete($script:Root)
+    $acl = [IO.Directory]::GetAccessControl($parent, 'Owner')
+    $acl.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User)
+    [IO.Directory]::SetAccessControl($parent, $acl)
+    Assert-Throws { Assert-RuntimeFolder } '*non riservata*\DaScript. Potrebbe*'
+    Assert-Throws { & $realInitialize } '*non riservata*'
     Write-Output ("PASS: $script:checks lifecycle checks (synthetic jobs and monitor, native task definitions, temporary state/locks; no updates, restarts or registered tasks).")
 } finally {
     # Delete only this test's verified temporary directory.

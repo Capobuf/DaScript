@@ -30,7 +30,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:StateVersion = 7
+$script:StateVersion = 8
 # Release of this copy: tools/build.ps1 writes it into the packaged worker; empty when run from source.
 $script:DaScriptVersion = ''
 $script:TaskName = 'DaScript-WindowsUpdate'
@@ -46,6 +46,9 @@ $script:StopPath = Join-Path $script:Root 'stop.request'
 $script:CategoriesPath = Join-Path $script:Root 'categories.json'
 # Held open by the running monitor; see Test-MonitorLost.
 $script:MonitorLockPath = Join-Path $script:Root 'monitor.lock'
+# Volatile registry key that identifies the current boot; see Get-BootId.
+$script:BootHive = [Microsoft.Win32.RegistryHive]::LocalMachine
+$script:BootKey = 'SOFTWARE\DaScript-WindowsUpdate-Boot'
 $script:ControlLockName = 'Global\DaScript-WindowsUpdate-Control'
 $script:WorkerLockName = 'Global\DaScript-WindowsUpdate-Worker'
 $script:TerminalStates = @('Completed', 'CompletedWithExclusions', 'CompletedWithErrors', 'Blocked', 'Stopped')
@@ -67,6 +70,24 @@ function Assert-Administrator {
     }
 }
 
+function Assert-RuntimeFolder {
+    # Files in the runtime folder run elevated and as SYSTEM: a folder that exists must belong to
+    # SYSTEM or Administrators, and the runtime folder must grant nothing to anybody else.
+    $trusted = @('S-1-5-18', 'S-1-5-32-544')
+    $sid = [Security.Principal.SecurityIdentifier]
+    foreach ($path in @((Split-Path -Parent $script:Root), $script:Root)) {
+        if (-not [IO.Directory]::Exists($path)) { continue }
+        $acl = [IO.Directory]::GetAccessControl($path, 'Owner, Access')
+        $others = @()
+        if ($path -eq $script:Root) {
+            $others = @($acl.GetAccessRules($true, $true, $sid) | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin $trusted })
+        }
+        if ($acl.GetOwner($sid).Value -notin $trusted -or $others) {
+            throw "Cartella non riservata a SYSTEM e Administrators: $path. Potrebbe essere stata preparata da un altro account: verificarla e rimuoverla prima di usare DaScript. Nessuna modifica."
+        }
+    }
+}
+
 function Get-SupportedPlatform {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     $type = [int]$os.ProductType
@@ -80,8 +101,6 @@ function Get-SupportedPlatform {
         IsServer    = ($type -ne 1)
         IsWindows10 = ($type -eq 1 -and $version.Build -lt 22000)
         IsWindows11 = ($type -eq 1 -and $version.Build -ge 22000)
-        Caption     = ([string]$os.Caption -replace '^Microsoft\s+', '')
-        Version     = [string]$os.Version
     }
 }
 
@@ -348,11 +367,20 @@ function Save-State {
     $temp = Join-Path $script:Root ('state.' + [Guid]::NewGuid().ToString('N') + '.tmp')
     [IO.File]::WriteAllText($temp, $json, [Text.UTF8Encoding]::new($false))
     try {
-        if ([IO.File]::Exists($script:StatePath)) {
-            # File.Replace keeps a recovery copy if the machine crashes mid-write.
-            [IO.File]::Replace($temp, $script:StatePath, $script:BackupPath)
-        } else {
-            [IO.File]::Move($temp, $script:StatePath)
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                if ([IO.File]::Exists($script:StatePath)) {
+                    # File.Replace keeps a recovery copy if the machine crashes mid-write.
+                    [IO.File]::Replace($temp, $script:StatePath, $script:BackupPath)
+                } else {
+                    [IO.File]::Move($temp, $script:StatePath)
+                }
+                break
+            } catch [IO.IOException] {
+                # A reader without delete sharing (antivirus, backup, an editor) holds the file for a moment.
+                if ($attempt -ge 10) { throw }
+                Start-Sleep -Milliseconds 200
+            }
         }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
@@ -390,29 +418,37 @@ function Set-Phase {
     Save-State $State
 }
 
+function Open-BootHive {
+    # The 64-bit view also from a 32-bit PowerShell, so every process reads the same key.
+    return [Microsoft.Win32.RegistryKey]::OpenBaseKey($script:BootHive, [Microsoft.Win32.RegistryView]::Registry64)
+}
+
 function Get-BootId {
-    # Use the OS-reported boot time; event logs can roll over during a long uptime.
+    # A random id in a volatile registry key: Windows keeps such a key in memory and drops it only at
+    # a full shutdown, whatever happens to the clock (boot times and event logs can shift or roll over).
+    # A key that already exists keeps its own type: a permanent one would only ever read as the same boot.
     try {
-        $boot = (Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -ErrorAction Stop).LastBootUpTime
+        $hive = Open-BootHive
+        try {
+            $key = $hive.CreateSubKey($script:BootKey, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+            try {
+                $id = [string]$key.GetValue('Id')
+                if ($id -notmatch '^[0-9a-f]{32}$') {
+                    $id = [Guid]::NewGuid().ToString('N')
+                    $key.SetValue('Id', $id)
+                }
+            } finally { $key.Dispose() }
+        } finally { $hive.Dispose() }
     } catch {
-        throw ('Impossibile leggere l''ora di avvio di Windows da CIM: ' + $_.Exception.Message)
+        throw ('Impossibile leggere o creare l''identificativo di avvio nel registro: ' + $_.Exception.Message)
     }
-    if ($boot -isnot [DateTime] -or $boot -eq [DateTime]::MinValue) {
-        throw 'CIM non ha restituito un LastBootUpTime valido: avvio o ripresa non possono proseguire.'
-    }
-    return ('cimboot:{0}' -f $boot.ToUniversalTime().Ticks)
+    return "boot:$id"
 }
 
 function Test-BootChanged {
     param([string]$Previous, [string]$Current)
-    if ($Previous -notmatch '^cimboot:[1-9]\d{0,18}$' -or $Current -notmatch '^cimboot:[1-9]\d{0,18}$') {
+    if ($Previous -notmatch '^boot:[0-9a-f]{32}$' -or $Current -notmatch '^boot:[0-9a-f]{32}$') {
         throw 'Identificativo di avvio assente o non valido: la ripresa richiede una verifica dell''operatore.'
-    }
-    foreach ($value in @($Previous, $Current)) {
-        $ticks = 0L
-        if (-not [long]::TryParse($value.Substring(8), [ref]$ticks) -or $ticks -gt [DateTime]::MaxValue.Ticks) {
-            throw 'Identificativo di avvio non valido: la ripresa richiede una verifica dell''operatore.'
-        }
     }
     return ($Previous -ne $Current)
 }
@@ -488,7 +524,6 @@ function Complete-UpdateRun {
         elseif (@($State.Installed).Count) { 'Tutti gli aggiornamenti eleggibili sono stati installati.' }
         else { 'Nessun aggiornamento eleggibile offerto dalla sorgente configurata.' }
     if ('Windows11' -in @($State.Categories) -and -not $Platform.IsWindows11) {
-        $State.Windows11UpgradeStatus = if ($State.Windows11UpgradeOffered) { 'NotCompleted' } else { 'NotOffered' }
         $message += $(if ($State.Windows11UpgradeOffered) { ' Windows 11 offerto ma non completato.' } else { ' Windows 11 non offerto dalla sorgente configurata.' })
         # An unavailable offer is not an installation failure; an unfulfilled upgrade needs attention.
         if ($State.Windows11UpgradeOffered) { $status = 'CompletedWithErrors' }
@@ -553,6 +588,9 @@ function Remove-RunArtifacts {
         if ($current.ParentCreated -and @(Get-ChildItem -LiteralPath $parent -Force).Count -eq 0) {
             [IO.Directory]::Delete($parent, $false)
         }
+        # Nothing left refers to this boot: the next run makes a new id.
+        $hive = Open-BootHive
+        try { $hive.DeleteSubKey($script:BootKey, $false) } finally { $hive.Dispose() }
     } catch {
         $State.CleanupError = $_.Exception.Message
         if ([IO.File]::Exists($script:StatePath)) {
@@ -743,10 +781,7 @@ function Get-Candidates {
             $State.Skipped = @($State.Skipped) + @($entry)
             continue
         }
-        if ($category -eq 'Windows11') {
-            $State.Windows11UpgradeOffered = $true
-            $State.Windows11UpgradeStatus = 'Offered'
-        }
+        if ($category -eq 'Windows11') { $State.Windows11UpgradeOffered = $true }
         $previous = Get-Failure $State $entry.Id
         if ($null -ne $previous -and [int]$previous.Attempts -ge $script:MaxAttempts) { continue }
         $entry.Category = $category
@@ -898,7 +933,6 @@ function Invoke-WorkerCore {
         $state.Machine = Get-MachineInfo
         Save-State $state
         $platform = Get-SupportedPlatform
-        if ('Windows11' -in @($state.Categories) -and $platform.IsWindows11) { $state.Windows11UpgradeStatus = 'Completed' }
         if (Test-UwfEnabled) {
             Finish-Run $state 'Blocked' 'Unified Write Filter attivo: usare la modalita'' di manutenzione UWF di Windows.'
             return
@@ -957,7 +991,6 @@ function Invoke-WorkerCore {
     } catch {
         $message = $_.Exception.Message
         $state.ConsecutiveErrors = [int]$state.ConsecutiveErrors + 1
-        $state.LastError = $message
         Write-Log "Errore Windows Update: $message" 'ERROR'
         if ($state.RebootCommitted -and $state.Status -eq 'WaitingForReboot') {
             Finish-Run $state 'Blocked' "Esito del riavvio non confermabile: $message"
@@ -975,7 +1008,6 @@ function Invoke-WorkerCore {
 }
 
 function Invoke-Worker {
-    Assert-Administrator
     try { $workerLock = Enter-RunLock $script:WorkerLockName -TimeoutSeconds 0 }
     catch [TimeoutException] { return }
     try {
@@ -989,11 +1021,15 @@ function Invoke-Worker {
 }
 
 function Initialize-Directory {
-    $parentCreated = -not (Test-Path -LiteralPath (Split-Path -Parent $script:Root))
-    [void](New-Item -ItemType Directory -Path $script:Root -Force)
-    # Remove inherited writable permissions so unprivileged users cannot replace SYSTEM code.
-    & "$env:SystemRoot\System32\icacls.exe" $script:Root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Impossibile proteggere la cartella di stato.' }
+    $parent = Split-Path -Parent $script:Root
+    $parentCreated = -not (Test-Path -LiteralPath $parent)
+    # Created already owned by Administrators and open to SYSTEM and Administrators only, with no
+    # inheritance: unprivileged users never get a moment to replace SYSTEM code.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    foreach ($path in @($parent, $script:Root)) { [void][IO.Directory]::CreateDirectory($path, $acl) }
+    # A folder that was already there got nothing from the lines above: checked, never trusted.
+    Assert-RuntimeFolder
     return $parentCreated
 }
 
@@ -1037,7 +1073,6 @@ function Register-MonitorTask {
 }
 
 function Invoke-Start {
-    Assert-Administrator
     $platform = Get-SupportedPlatform
     if (Test-UwfEnabled) { throw 'Unified Write Filter attivo: usare la modalita'' di manutenzione UWF prima di aggiornare.' }
     if (-not $PSCommandPath) { throw 'Start richiede un file .ps1 locale.' }
@@ -1045,13 +1080,24 @@ function Invoke-Start {
     $previous = Get-State
     if ($null -ne $previous -and ($previous.Status -notin $script:TerminalStates -or $previous.ActiveOperation -or $previous.RebootCommitted)) {
         if ($previous.Version -ne $script:StateVersion) {
-            throw 'E'' attiva un''esecuzione di una versione precedente: attenderne la fine o usarne lo Stop.'
+            throw "Resta lo stato di un'esecuzione di una versione precedente, attiva o di esito incerto: attenderne la fine o usarne lo Stop; se e' gia' conclusa, riavviare Windows, verificare il sistema e rimuovere $($script:Root)."
         }
-        # Never overwrite the worker of an active run: attach to it instead.
-        Write-Host 'Esecuzione DaScript Windows Update gia'' attiva su questo computer.'
-        Remove-SourceFiles
-        Invoke-Monitor
-        return
+        # An ended run keeps its state while an operation or a restart may still be in progress:
+        # only a new boot of Windows proves they are over, and then a new run can start.
+        $over = $previous.Status -in $script:TerminalStates
+        if ($over -and $previous.ActiveOperation) { $over = Test-BootChanged $previous.OperationBootId (Get-BootId) }
+        if ($over -and $previous.RebootCommitted) { $over = Test-BootChanged $previous.RebootBootId (Get-BootId) }
+        if (-not $over) {
+            # Never overwrite the worker of an active run: attach to it instead.
+            if ($previous.Status -in $script:TerminalStates) {
+                Write-Host 'Esecuzione precedente conclusa con esito incerto: lo stato resta finche'' Windows non viene riavviato. Verificare il sistema, riavviare e rilanciare.'
+            } else {
+                Write-Host 'Esecuzione DaScript Windows Update gia'' attiva su questo computer.'
+            }
+            Remove-SourceFiles
+            Invoke-Monitor
+            return
+        }
     }
     $tui = Test-MonitorAvailable $sourceExe
     $choice = Get-CategoryChoice $platform
@@ -1064,7 +1110,6 @@ function Invoke-Start {
     }
     $machine = Get-MachineInfo
     Initialize-WuaCallback
-    $null = Get-BootId
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $startupLock = Enter-RunLock $script:WorkerLockName -TimeoutSeconds 0
     $control = $null
@@ -1085,9 +1130,8 @@ function Invoke-Start {
             IsServer=[bool]$platform.IsServer; AllowServerReboot=[bool]$AllowServerReboot
             AvailableCategories=@(New-CategoryList $choice.Available); Categories=@($selected)
             EmptyScans=0; Reboots=0; RebootRequests=0; RebootBootId=''; RebootRequestedUtc=''; RebootCommitted=$false
-            ConsecutiveErrors=0; LastError=''; ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0
+            ConsecutiveErrors=0; ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0
             Progress=$null; StopRequested=$false; StopReason=''; Windows11UpgradeOffered=$false
-            Windows11UpgradeStatus=$(if ('Windows11' -in $selected) { 'Requested' } else { 'NotRequested' })
             Queue=@(); Installed=@(); Skipped=@(); Failures=@(); Events=@(); EventSeq=0
             ParentCreated=[bool]$parentCreated; CleanupError=''
         }
@@ -1095,6 +1139,8 @@ function Invoke-Start {
         Write-Log ('Avvio' + $(if ($script:DaScriptVersion) { " DaScript v$($script:DaScriptVersion)" }) + '. Categorie: ' + (@($selected | ForEach-Object { $script:CategoryLabels[$_] }) -join ', ') + '.')
         # Saved first, so any later failure is cleaned up by Remove-RunArtifacts.
         Save-State $state
+        # The worker needs the boot id: made now, so a start that fails leaves no registry key either.
+        $null = Get-BootId
         if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($script:WorkerPath)) {
             Copy-Item -LiteralPath $PSCommandPath -Destination $script:WorkerPath -Force
             if ([IO.File]::Exists($sourceExe)) { Copy-Item -LiteralPath $sourceExe -Destination $script:ExePath -Force }
@@ -1159,7 +1205,7 @@ function Wait-RunCleanup {
         try { $state = Get-State } catch { }
         if ($null -ne $state -and $state.RunId -eq $LastState.RunId) {
             if ($state.CleanupError) { Write-Warning ('Pulizia incompleta: ' + $state.CleanupError + ' Rilanciare il comando di avvio per ripulire.'); return $true }
-            if ($state.ActiveOperation -or $state.RebootCommitted) { Write-Warning 'Stato conservato per sicurezza (operazione o riavvio di esito incerto). Verificare il sistema.'; return $true }
+            if ($state.ActiveOperation -or $state.RebootCommitted) { Write-Warning 'Stato conservato per sicurezza (operazione o riavvio di esito incerto). Verificare il sistema; dopo un riavvio di Windows il comando di avvio riparte.'; return $true }
         }
         if (-not (Test-Path -LiteralPath $script:Root)) {
             $left = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -in @($script:TaskName, $script:MonitorTaskName) })
@@ -1183,7 +1229,6 @@ function Wait-Close {
 }
 
 function Invoke-Monitor {
-    Assert-Administrator
     $state = Get-State
     if ($null -eq $state) { Write-Host 'Nessuna esecuzione DaScript Windows Update in corso.'; return }
     if ($state.Version -ne $script:StateVersion) { throw 'Lo stato appartiene a una versione diversa di DaScript.' }
@@ -1202,7 +1247,6 @@ function Invoke-Monitor {
 }
 
 function Invoke-Stop {
-    Assert-Administrator
     $control = Enter-RunLock $script:ControlLockName
     try {
         $state = Get-State
@@ -1227,6 +1271,9 @@ function Invoke-Stop {
     else { Write-Warning 'Task del worker assente: stop registrato, arresto non confermabile.' }
 }
 
+# Every action reads or runs files of the runtime folder.
+Assert-Administrator
+Assert-RuntimeFolder
 switch ($Action) {
     'Start'   { Invoke-Start }
     'Worker'  { Invoke-Worker }

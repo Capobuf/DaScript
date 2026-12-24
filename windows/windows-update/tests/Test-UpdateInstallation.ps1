@@ -24,7 +24,7 @@ function Assert-True {
     $script:checks++
 }
 function Save-State { param($State) }
-function Get-BootId { return 'cimboot:100' }
+function Get-BootId { return 'boot:' + ('a' * 32) }
 function Initialize-WuaCallback { }
 function Test-RebootRequired { return $false }
 # Stop and category changes are injected through these hooks, checked by Install-Queue before each update.
@@ -66,7 +66,7 @@ function New-TestState {
     $script:state = [pscustomobject]@{
         AvailableCategories=@(New-CategoryList @('Ordinary', 'Optional', 'Drivers', 'Firmware'))
         Categories=@('Ordinary', 'Optional', 'Drivers', 'Firmware'); StartedUtc=[DateTime]::UtcNow.ToString('o')
-        Queue=@(); Failures=@(); Skipped=@(); Installed=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='NotRequested'
+        Queue=@(); Failures=@(); Skipped=@(); Installed=@(); Windows11UpgradeOffered=$false
         ActiveOperation=''; OperationBootId=''; OperationStartedUtc=''; OperationProcessId=0; Progress=$null; Phase=''; Message=''
     }
     return $script:state

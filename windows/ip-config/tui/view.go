@@ -9,24 +9,19 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
 
 	"github.com/Capobuf/DaScript/ui"
 )
 
 // Selection, sections, states and buttons are drawn with backgrounds; without colors
 // (NO_COLOR) text markers take their place.
-var (
-	surface = lipgloss.Color("#2B3036")
-	raised  = lipgloss.Color("#3A4047")
-	fieldBg = lipgloss.Color("#1E2226")
-)
+var raised = lipgloss.Color("#3A4047")
 
 func paint(fg, bg lipgloss.Color, bold bool) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(fg).Background(bg).Bold(bold)
 }
 
-type looks struct{ sel, idle, primary, off, field, fieldDim, caret, band, bandText lipgloss.Style }
+type looks struct{ sel, idle, primary, off, band, bandText lipgloss.Style }
 
 var st looks
 
@@ -34,18 +29,13 @@ var st looks
 func initLooks() {
 	st = looks{
 		sel:      paint(ui.Background, ui.Accent, true),
-		idle:     paint(ui.Text, surface, false),
-		primary:  paint(ui.Accent, surface, true),
-		off:      paint(ui.Secondary, fieldBg, false),
-		field:    paint(ui.Text, fieldBg, false),
-		fieldDim: paint(ui.Secondary, fieldBg, false),
-		caret:    lipgloss.NewStyle().Background(ui.Accent),
-		band:     paint(ui.Accent, surface, true),
-		bandText: paint(ui.Secondary, surface, false),
+		idle:     paint(ui.Text, ui.Surface, false),
+		primary:  paint(ui.Accent, ui.Surface, true),
+		off:      paint(ui.Secondary, ui.FieldBg, false),
+		band:     paint(ui.Accent, ui.Surface, true),
+		bandText: paint(ui.Secondary, ui.Surface, false),
 	}
 }
-
-func plain() bool { return ui.Profile() == termenv.Ascii }
 
 // tone is the meaning of a state: its background color.
 type tone int
@@ -57,19 +47,19 @@ const (
 	fail
 )
 
-var toneColor = map[tone]lipgloss.Color{calm: surface, fine: ui.Success, warn: ui.Accent, fail: ui.Failure}
+var toneColor = map[tone]lipgloss.Color{calm: ui.Surface, fine: ui.Success, warn: ui.Accent, fail: ui.Failure}
 
 // flag draws s on the color of its tone; an alert alternates it with the plain surface.
 func (m *model) flag(s string, t tone, alert, strong bool) string {
 	switch {
-	case plain():
+	case ui.Plain():
 		return s
 	case t == calm && strong:
-		return paint(ui.Text, surface, true).Render(s)
+		return paint(ui.Text, ui.Surface, true).Render(s)
 	case t == calm:
-		return paint(ui.Secondary, surface, false).Render(s)
+		return paint(ui.Secondary, ui.Surface, false).Render(s)
 	case alert && !m.blink:
-		return paint(toneColor[t], surface, strong).Render(s)
+		return paint(toneColor[t], ui.Surface, strong).Render(s)
 	}
 	return paint(ui.Background, toneColor[t], strong).Render(s)
 }
@@ -118,8 +108,6 @@ func spread(l, r line, w int) line {
 	return *l.join(r)
 }
 
-func padTo(s string, w int) string { return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s))) }
-
 // band is a section title across the pane; extra (already on the band color) goes right.
 func band(w int, title, info string, extra line) line {
 	var l line
@@ -138,9 +126,9 @@ func band(w int, title, info string, extra line) line {
 // chip is a button: highlighted when focused, accented when it is the main action.
 func chip(label string, focused, primary bool) string {
 	switch {
-	case plain() && focused:
+	case ui.Plain() && focused:
 		return "» " + label + " «"
-	case plain():
+	case ui.Plain():
 		return "< " + label + " >"
 	case focused:
 		return st.sel.Render(" " + label + " ")
@@ -152,17 +140,13 @@ func chip(label string, focused, primary bool) string {
 
 // chipOff is a button that cannot act now; a click still explains why.
 func chipOff(label string) string {
-	if plain() {
+	if ui.Plain() {
 		return "( " + label + " )"
 	}
 	return st.off.Render(" " + label + " ")
 }
 
 // kbd is a key as it appears next to its description: Scheda [F2].
-func kbd(key string) string { return ui.S.Accent.Bold(true).Render("[" + key + "]") }
-
-func hint(desc, key string) string { return ui.S.Dim.Render(desc+" ") + kbd(key) }
-
 // space gives the lines one blank between rows when the window is tall enough; when even
 // the compact form does not fit, the least important lines are dropped.
 func space(ls []line, rows int) ([]line, int) {
@@ -237,7 +221,7 @@ func (m *model) screen(w, h int) []string {
 			if i < len(left) {
 				l = left[i]
 			}
-			l.text = padTo(l.text, lw)
+			l.text = ui.PadTo(l.text, lw)
 			l.put(ui.S.Rule.Render(" │ "), nil)
 		}
 		if i < len(right) {
@@ -298,7 +282,7 @@ func (m *model) header(cw int) []line {
 		right.put(ui.S.Accent.Bold(true).Render("ANTEPRIMA"), nil)
 		if cw >= 100 {
 			for _, k := range [][2]string{{"Cavo", "Alt+1"}, {"Scheda USB", "Alt+2"}, {"Errore", "Alt+3"}} {
-				right.put("   ", nil).put(hint(k[0], k[1]), m.press(strings.ToLower(k[1])))
+				right.put("   ", nil).put(ui.Hint(k[0], k[1]), m.press(strings.ToLower(k[1])))
 			}
 		}
 		right.put("     ", nil)
@@ -323,29 +307,16 @@ func (m *model) header(cw int) []line {
 	}
 	room := max(4, cw-lipgloss.Width(badge)-lipgloss.Width(tag)-20)
 	var adapter, mac line
-	adapter.put(hint("Scheda", "F2")+"  ", m.press("f2")).
+	adapter.put(ui.Hint("Scheda", "F2")+"  ", m.press("f2")).
 		put(chip(ui.Truncate(label, room), false, true), m.press("f2")).
 		put(tag, nil)
 	if n != nil { // under the name, where the chip text starts
-		mac.put(strings.Repeat(" ", lipgloss.Width(hint("Scheda", "F2"))+3)+ui.S.Dim.Render("MAC ")+ui.S.Text.Render(n.MAC), nil)
+		mac.put(strings.Repeat(" ", lipgloss.Width(ui.Hint("Scheda", "F2"))+3)+ui.S.Dim.Render("MAC ")+ui.S.Text.Render(n.MAC), nil)
 	}
 	return []line{spread(title, right, cw), {}, spread(adapter, text(badge), cw), mac, text(ui.Rule(cw))}
 }
 
 // fieldView draws a text input as a box of constant width.
-func fieldView(t *textinput.Model) string {
-	w := t.Width + 1
-	if t.Value() != "" {
-		v := t.View()
-		return st.field.Render(" ") + v + st.field.Render(strings.Repeat(" ", max(0, w-lipgloss.Width(v))))
-	}
-	caret := ""
-	if t.Focused() {
-		caret, w = st.caret.Render(" "), w-1
-	}
-	return st.field.Render(" ") + caret + st.fieldDim.Render(padTo(ui.Truncate(t.Placeholder, w), w))
-}
-
 // clickField focuses a field and puts the cursor where it was clicked.
 func (m *model) clickField(f focus) func(int) tea.Cmd {
 	return func(dx int) tea.Cmd {
@@ -368,7 +339,7 @@ func barRow(w int, selected, focused bool, left, right string, do func(int) tea.
 	gap := strings.Repeat(" ", max(1, w-2-lipgloss.Width(left)-lipgloss.Width(right)))
 	var l line
 	switch {
-	case selected && plain():
+	case selected && ui.Plain():
 		l.put("»"+left+gap+right+" ", do)
 	case selected && focused:
 		l.put(st.sel.Render(" "+left+gap+right+" "), do)
@@ -389,7 +360,7 @@ func (m *model) left(lw, rows, g int) []line {
 	}
 	items := m.items()
 	cur := min(m.cursor, len(items)-1)
-	find := hint("Cerca", "/") + " "
+	find := ui.Hint("Cerca", "/") + " "
 	if m.focus == fSearch {
 		find = ui.S.Accent.Bold(true).Render(searchLabel)
 	}
@@ -398,12 +369,12 @@ func (m *model) left(lw, rows, g int) []line {
 		label += " [Ctrl+N]"
 	}
 	var add, search line
-	if plain() {
+	if ui.Plain() {
 		add.put("[ "+label+" ]", func(int) tea.Cmd { m.newProfile(); return nil })
 	} else {
 		add.put(paint(ui.Accent, raised, true).Render(" "+label+" "), func(int) tea.Cmd { m.newProfile(); return nil })
 	}
-	search.put(find, m.clickField(fSearch)).put(fieldView(&m.search), m.clickField(fSearch))
+	search.put(find, m.clickField(fSearch)).put(ui.FieldView(&m.search), m.clickField(fSearch))
 	lines := []line{band(lw, "PROFILI", fmt.Sprintf("%d/%d", len(items), len(m.profiles)), add), search, {}}
 	if len(items) == 0 {
 		return append(lines, text(ui.S.Dim.Render(" nessun risultato")))
@@ -476,7 +447,7 @@ func (m *model) pickerView(lw, rows, g int) []line {
 		virtual = "visibili"
 	}
 	var v line
-	v.put(" "+hint("Schede virtuali: "+virtual, "V"), m.press("v"))
+	v.put(" "+ui.Hint("Schede virtuali: "+virtual, "V"), m.press("v"))
 	return append(lines, line{}, v)
 }
 
@@ -540,7 +511,7 @@ func (m *model) tileLines(rw int, ts []tile) []line {
 	if rw < 60 {
 		var out []line
 		for _, t := range ts {
-			out = append(out, text(" "+m.flag(padTo(ui.Truncate(" "+t.label+"  "+t.value, rw-2), rw-1), t.t, t.alert, true)))
+			out = append(out, text(" "+m.flag(ui.PadTo(ui.Truncate(" "+t.label+"  "+t.value, rw-2), rw-1), t.t, t.alert, true)))
 		}
 		return out
 	}
@@ -551,8 +522,8 @@ func (m *model) tileLines(rw int, ts []tile) []line {
 			a.put("  ", nil)
 			b.put("  ", nil)
 		}
-		a.put(m.flag(padTo(" "+ui.Truncate(t.label, tw-2), tw), t.t, t.alert, false), nil)
-		b.put(m.flag(padTo(" "+ui.Truncate(t.value, tw-2), tw), t.t, t.alert, true), nil)
+		a.put(m.flag(ui.PadTo(" "+ui.Truncate(t.label, tw-2), tw), t.t, t.alert, false), nil)
+		b.put(m.flag(ui.PadTo(" "+ui.Truncate(t.value, tw-2), tw), t.t, t.alert, true), nil)
 	}
 	return []line{a, b}
 }
@@ -572,7 +543,7 @@ func (m *model) right(rw int) []line {
 
 	live := text(st.bandText.Render("aggiornato " + m.readAt.Format("15:04:05") + " "))
 	if m.readErr != nil {
-		live = text(paint(ui.Failure, surface, true).Render("lettura non riuscita "))
+		live = text(paint(ui.Failure, ui.Surface, true).Render("lettura non riuscita "))
 	}
 	heading("STATO", 0, live)
 	if n == nil {
@@ -629,9 +600,9 @@ func (m *model) right(rw int) []line {
 	status := st.bandText.Render("uguale alla scheda ")
 	switch {
 	case n == nil:
-		status = paint(ui.Failure, surface, true).Render("scheda assente ")
+		status = paint(ui.Failure, ui.Surface, true).Render("scheda assente ")
 	case pending:
-		status = paint(ui.Accent, surface, true).Render("* modifiche non applicate ")
+		status = paint(ui.Accent, ui.Surface, true).Render("* modifiche non applicate ")
 	}
 	heading("CONFIGURAZIONE DA APPLICARE", 0, text(status))
 
@@ -645,7 +616,7 @@ func (m *model) right(rw int) []line {
 		switch {
 		case m.focus != f || m.picker:
 			l.put(ui.S.Dim.Render(cell), do)
-		case plain():
+		case ui.Plain():
 			l.put("»"+cell[1:], do)
 		default:
 			l.put(st.sel.Render(cell), do)
@@ -672,7 +643,7 @@ func (m *model) right(rw int) []line {
 	}
 	box := func(f focus, t *textinput.Model, hint string) line {
 		var v line
-		v.put(fieldView(t), m.clickField(f)).put(ui.S.Dim.Render(hint), nil)
+		v.put(ui.FieldView(t), m.clickField(f)).put(ui.S.Dim.Render(hint), nil)
 		return v
 	}
 	fromDHCP := text(ui.S.Dim.Render(" da DHCP"))
@@ -680,7 +651,7 @@ func (m *model) right(rw int) []line {
 	loaded := ui.S.Dim.Render(" valori della scheda o inseriti")
 	switch {
 	case m.fresh:
-		loaded = ui.S.Accent.Render(" + nuovo profilo") + ui.S.Dim.Render(" · salvarlo con ") + kbd("Ctrl+S")
+		loaded = ui.S.Accent.Render(" + nuovo profilo") + ui.S.Dim.Render(" · salvarlo con ") + ui.Kbd("Ctrl+S")
 	case m.loaded >= 0:
 		loaded = ui.S.Accent.Render(" ■ ") + ui.S.Text.Render(ui.Truncate(m.profiles[m.loaded].Name, max(0, rw-32)))
 		if m.edited {
@@ -742,7 +713,7 @@ func (m *model) keys(cw int, pairs ...string) line {
 			if pairs[i+1] == "" {
 				l.put(ui.S.Dim.Render(pairs[i]), nil)
 			} else {
-				l.put(hint(pairs[i], pairs[i+1]), m.keyHint(pairs[i+1]))
+				l.put(ui.Hint(pairs[i], pairs[i+1]), m.keyHint(pairs[i+1]))
 			}
 		}
 		if lipgloss.Width(l.text) <= cw || n == 2 {
@@ -759,8 +730,8 @@ func (m *model) fkeys(cw int) line {
 	var l line
 	for i, p := range pairs {
 		s := p[0] + " [" + p[1] + "]"
-		if !plain() {
-			s = st.idle.Render(" "+p[0]+" ") + paint(ui.Accent, surface, true).Render("["+p[1]+"] ")
+		if !ui.Plain() {
+			s = st.idle.Render(" "+p[0]+" ") + paint(ui.Accent, ui.Surface, true).Render("["+p[1]+"] ")
 		}
 		if lipgloss.Width(l.text)+1+lipgloss.Width(s) > cw {
 			break
@@ -788,12 +759,12 @@ func (m *model) keyHint(key string) func(int) tea.Cmd {
 // question is the first footer line while a confirmation is open: amber, with its buttons.
 func (m *model) question(cw int, q string, yes, yesKey string) line {
 	var b line
-	if plain() {
+	if ui.Plain() {
 		b.put("< "+yes+" >", m.press(yesKey)).put("  ", nil).put("< Annulla [Esc] >", m.press("esc"))
 	} else {
 		b.put(paint(ui.Accent, ui.Background, true).Render(" "+yes+" "), m.press(yesKey)).
 			put(st.sel.Render("  "), nil).
-			put(paint(ui.Text, surface, false).Render(" Annulla [Esc] "), m.press("esc"))
+			put(paint(ui.Text, ui.Surface, false).Render(" Annulla [Esc] "), m.press("esc"))
 	}
 	b.put(st.sel.Render(" "), nil)
 	l := text(st.sel.Render(" " + ui.Truncate(q, max(4, cw-lipgloss.Width(b.text)-3)) + " "))
@@ -806,7 +777,7 @@ func (m *model) footer(cw int) []line {
 	if q := m.q; q != nil {
 		out := []line{m.question(cw, q.text, q.yes, q.key)}
 		if q.input {
-			return append(out, text(" "+fieldView(&m.answer)))
+			return append(out, text(" "+ui.FieldView(&m.answer)))
 		}
 		for _, l := range q.info {
 			label := ui.S.Dim.Render(fmt.Sprintf(" %-8s", l[0]))

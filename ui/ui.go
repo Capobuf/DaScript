@@ -1,5 +1,5 @@
 // Package ui holds the TUI pieces shared by DaScript utilities: palette, styles,
-// full-width background, progress bars and separators.
+// full-width background, progress bars, separators, text fields and key hints.
 package ui
 
 import (
@@ -19,12 +19,17 @@ const (
 	Accent     = lipgloss.Color("#E7B45B")
 	Success    = lipgloss.Color("#82C9A0")
 	Failure    = lipgloss.Color("#E77A72")
+	// A shade apart from the background: sections and selections, and text fields.
+	Surface = lipgloss.Color("#2B3036")
+	FieldBg = lipgloss.Color("#1E2226")
 )
 
 // Styles is the shared set of text styles, bound to the output terminal by Init.
-// They set the foreground only: Paint gives every line the background.
+// They set the foreground only: Paint gives every line the background. Field and FieldDim
+// are the text and the placeholder of a text field, on FieldBg.
 type Styles struct {
 	Text, Bold, Dim, Rule, Accent, OK, Error lipgloss.Style
+	Field, FieldDim                          lipgloss.Style
 }
 
 var (
@@ -37,13 +42,15 @@ func Init(out io.Writer) {
 	renderer = lipgloss.NewRenderer(out)
 	lipgloss.SetDefaultRenderer(renderer)
 	S = Styles{
-		Text:   lipgloss.NewStyle().Foreground(Text),
-		Bold:   lipgloss.NewStyle().Foreground(Text).Bold(true),
-		Dim:    lipgloss.NewStyle().Foreground(Secondary),
-		Rule:   lipgloss.NewStyle().Foreground(Separator),
-		Accent: lipgloss.NewStyle().Foreground(Accent),
-		OK:     lipgloss.NewStyle().Foreground(Success),
-		Error:  lipgloss.NewStyle().Foreground(Failure),
+		Text:     lipgloss.NewStyle().Foreground(Text),
+		Bold:     lipgloss.NewStyle().Foreground(Text).Bold(true),
+		Dim:      lipgloss.NewStyle().Foreground(Secondary),
+		Rule:     lipgloss.NewStyle().Foreground(Separator),
+		Accent:   lipgloss.NewStyle().Foreground(Accent),
+		OK:       lipgloss.NewStyle().Foreground(Success),
+		Error:    lipgloss.NewStyle().Foreground(Failure),
+		Field:    lipgloss.NewStyle().Foreground(Text).Background(FieldBg),
+		FieldDim: lipgloss.NewStyle().Foreground(Secondary).Background(FieldBg),
 	}
 }
 

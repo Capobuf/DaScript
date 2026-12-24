@@ -361,7 +361,7 @@ func TestSelectionBar(t *testing.T) {
 		t.Fatal("no row")
 		return ""
 	}
-	amber, gray := bg(ui.Accent), bg(surface)
+	amber, gray := bg(ui.Accent), bg(ui.Surface)
 	if l := row(); !strings.Contains(l, amber) {
 		t.Fatalf("focused selection without the amber bar: %q", l)
 	}

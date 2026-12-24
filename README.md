@@ -58,7 +58,7 @@ Compila l'interfaccia di ogni script accanto al suo worker per l'avvio locale (e
 
 Sintassi PowerShell 5.1, test in `windows\*\tests`, `go vet` e `go test`, con arresto al primo errore. Da PowerShell elevata; nessun aggiornamento, riavvio o modifica di rete.
 
-Struttura: `windows/<script>/` (README, worker PowerShell, `bootstrap.ps1`, interfaccia Go in `tui/`, `tests/`), `ui/` (componenti comuni delle interfacce [Bubble Tea](https://github.com/charmbracelet/bubbletea)), `tools/` (build, test, pubblicazione) e `.github/workflows/release.yml`. Regole di sviluppo in [AGENTS.md](AGENTS.md).
+Struttura: `windows/<script>/` (README, worker PowerShell, `bootstrap.ps1`, interfaccia Go in `tui/`, `tests/`), `ui/` (componenti comuni delle interfacce [Bubble Tea](https://github.com/charmbracelet/bubbletea)), `tools/` (build, test, pubblicazione, parte comune dei test dei bootstrap) e `.github/workflows/release.yml`. Regole di sviluppo in [AGENTS.md](AGENTS.md).
 
 Per aggiungere uno script:
 
