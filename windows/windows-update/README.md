@@ -62,15 +62,17 @@ Sempre esclusi: beta, upgrade di Windows Server, upgrade con destinazione non id
 
 Flusso: riavvio pendente → scansione → filtri → per ogni aggiornamento, nell'ordine della scansione: controllo di arresto e categorie, download se serve, installazione (gli esclusivi da soli) → esiti → riavvio se richiesto da WUA → ripresa. Prima del riavvio lo stato è salvato e la decisione presa sotto lock (uno stop concorrente vince), poi `shutdown /r /t 0 /f`: nessun countdown, nessun riavvio che WUA non richieda.
 
-Limiti: 8 riavvii, 3 tentativi per aggiornamento, 3 errori generali consecutivi, 30 passaggi per avvio del worker, 180 minuti per operazione WUA (poi annullamento cooperativo e, dopo 5 minuti, `Blocked`), 7 giorni per esecuzione, nuovo tentativo ogni 15 minuti. Se l'esito di un'operazione WUA è sconosciuto, nessuna nuova operazione o riavvio: esito `Blocked`.
+Limiti: 8 riavvii, 3 tentativi per aggiornamento, 3 errori generali consecutivi, 30 passaggi per avvio del worker, 180 minuti per operazione WUA (poi annullamento cooperativo e, dopo 5 minuti, `Blocked`), 7 giorni per esecuzione, nuovo tentativo ogni 15 minuti. Se l'esito di un'operazione WUA è sconosciuto, nessuna nuova operazione o riavvio: esito `Blocked`. Lo stesso vale per un riavvio confermato a Windows e non avvenuto entro 15 minuti. In questi due casi lo stato resta sul disco e il comando di avvio riapre l'esito finché Windows non viene riavviato: solo un nuovo avvio prova che l'operazione non è più in corso, e da lì una nuova esecuzione può partire.
+
+Un nuovo avvio di Windows è riconosciuto con un identificativo casuale in una chiave di registro volatile (`HKLM\SOFTWARE\DaScript-WindowsUpdate-Boot`): Windows la tiene in memoria e la perde solo a un arresto completo, quindi non dipende dall'orologio di sistema.
 
 Esiti: `Completed`, `CompletedWithExclusions`, `CompletedWithErrors`, `Blocked`, `Stopped`. «Completato» significa solo che la sorgente configurata non offre altri aggiornamenti idonei: non certifica che il sistema sia sicuro o supportato.
 
-Una sola esecuzione per macchina (mutex SYSTEM/Administrators). Stato in `%ProgramData%\DaScript\WindowsUpdate\state.json`, scritto in modo atomico e accessibile solo a SYSTEM e Administrators; contiene scelte, fase, esiti e gli ultimi 400 eventi. Le scelte di categoria fatte nel monitor passano da `categories.json` nella stessa cartella e le applica solo il worker. Nessun log persistente.
+Una sola esecuzione per macchina (mutex SYSTEM/Administrators). Stato in `%ProgramData%\DaScript\WindowsUpdate\state.json`, scritto in modo atomico; contiene scelte, fase, esiti e gli ultimi 400 eventi. La cartella contiene anche il codice eseguito come `SYSTEM`: viene creata con proprietario Administrators e accesso ai soli SYSTEM e Administrators. Ogni azione si ferma senza modifiche, indicando il percorso, se la cartella (o `%ProgramData%\DaScript`) esiste già con un altro proprietario o concede permessi ad altri account: va verificata e rimossa a mano. Le scelte di categoria fatte nel monitor passano da `categories.json` nella stessa cartella e le applica solo il worker. Nessun log persistente.
 
 ## Pulizia
 
-A esecuzione conclusa (anche con stop o errore) il worker rimuove i due task, `state.json` e backup, la copia di worker ed eseguibile e la cartella runtime; `%ProgramData%\DaScript` solo se creata dall'esecuzione e vuota. Il bootstrap elimina la propria cartella temporanea. La pulizia è silenziosa: compare un avviso solo se fallisce, se restano file o task, o se lo stato resta perché serve alla sicurezza (operazione WUA di esito sconosciuto o riavvio già confermato). Event Log, cronologia di Windows Update, cache WUA e cronologia PowerShell non vengono toccati.
+A esecuzione conclusa (anche con stop o errore) il worker rimuove i due task, `state.json` e backup, la copia di worker ed eseguibile, la cartella runtime e la chiave di registro volatile; `%ProgramData%\DaScript` solo se creata dall'esecuzione e vuota. Il bootstrap elimina la propria cartella temporanea. La pulizia è silenziosa: compare un avviso solo se fallisce, se restano file o task, o se lo stato resta perché serve alla sicurezza (operazione WUA di esito sconosciuto o riavvio già confermato): in quel caso riavviare Windows, verificare il sistema e rilanciare il comando di avvio. Event Log, cronologia di Windows Update, cache WUA e cronologia PowerShell non vengono toccati.
 
 ## Sicurezza del bootstrap
 
@@ -92,7 +94,7 @@ Avvio locale dalla radice del repository (richiede Go, versione in [`go.mod`](..
 .\tools\test.ps1
 ```
 
-I test PowerShell caricano solo le funzioni del worker con oggetti WUA, job e download sintetici: non installano aggiornamenti, non registrano task e non riavviano. `Test-UpdateLifecycle.ps1` richiede una PowerShell elevata (mutex riservati agli amministratori). I test Go leggono stati prodotti dal vero `Save-State`. Restano da collaudare su VM con snapshot: installazioni e riavvii reali, ripresa al boot, Server, Windows 10 → 11, WSUS, UWF, RDP.
+I test PowerShell caricano solo le funzioni del worker con oggetti WUA, job e download sintetici: non installano aggiornamenti, non registrano task e non riavviano. Cartella runtime e chiave di avvio sono provate su una cartella temporanea e su una chiave volatile del test sotto `HKCU`, rimosse alla fine. `Test-UpdateLifecycle.ps1` richiede una PowerShell elevata (mutex e proprietario delle cartelle riservati agli amministratori). I test Go leggono stati prodotti dal vero `Save-State`. Restano da collaudare su VM con snapshot: installazioni e riavvii reali, ripresa al boot, Server, Windows 10 → 11, WSUS, UWF, RDP.
 
 ## Riferimenti
 
@@ -101,4 +103,5 @@ I test PowerShell caricano solo le funzioni del worker con oggetti WUA, job e do
 - [InstallationBehavior.Impact](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/ne-wuapi-installationimpact), [OperationResultCode](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/ne-wuapi-operationresultcode), [codici di errore Windows Update](https://learn.microsoft.com/en-us/windows/deployment/update/windows-update-error-reference)
 - [Win32_OperatingSystem](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-operatingsystem), [build Windows 11](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information), [build Windows Server](https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info)
 - [Sequenze VT della console](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences), [requisiti di Go per Windows](https://go.dev/wiki/MinimumRequirements#windows)
+- [Chiavi di registro volatili (`REG_OPTION_VOLATILE`)](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regcreatekeyexa)
 - [Contesti di sicurezza dei task](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks), [shutdown](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown), [UWF e aggiornamenti](https://learn.microsoft.com/en-us/windows/configuration/unified-write-filter/uwf-apply-windows-updates)

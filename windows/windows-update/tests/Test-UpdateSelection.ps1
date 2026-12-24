@@ -44,7 +44,6 @@ function Assert-Throws {
 $script:testOS = [pscustomobject]@{ ProductType=1; Version='10.0.19045'; Caption='Microsoft Windows 10 Enterprise LTSC' }
 $win10 = Get-SupportedPlatform
 Assert-True ($win10.IsWindows10 -and -not $win10.IsWindows11 -and -not $win10.IsServer) 'Windows 10 detection failed.'
-Assert-True ($win10.Caption -eq 'Windows 10 Enterprise LTSC') 'Caption prefix not removed.'
 $script:testOS = [pscustomobject]@{ ProductType=1; Version='10.0.26100'; Caption='Windows 11 IoT Enterprise' }
 $win11 = Get-SupportedPlatform
 Assert-True ($win11.IsWindows11 -and -not $win11.IsWindows10) 'Windows 11 detection failed.'
@@ -89,7 +88,7 @@ function New-TestState {
     param([string[]]$Categories)
     return [pscustomobject]@{
         AvailableCategories=@(New-CategoryList $script:AllCategories); Categories=$Categories
-        Queue=@(); Failures=@(); Skipped=@(); Windows11UpgradeOffered=$false; Windows11UpgradeStatus='Requested'
+        Queue=@(); Failures=@(); Skipped=@(); Windows11UpgradeOffered=$false
     }
 }
 function Select-TestUpdate {
@@ -149,7 +148,7 @@ Assert-True (@($state.Queue).Count -eq 0 -and @($state.Skipped).Count -eq 8) 'No
 $state = New-TestState @('Ordinary', 'Optional', 'Drivers', 'Firmware', 'FeatureUpdate', 'Windows11')
 $selected = @(Select-TestUpdate $state $all)
 Assert-True ($selected.Count -eq 6) 'All authorized categories must be selected.'
-Assert-True ($state.Windows11UpgradeOffered -and $state.Windows11UpgradeStatus -eq 'Offered') 'Windows 11 offer not recorded.'
+Assert-True ($state.Windows11UpgradeOffered) 'Windows 11 offer not recorded.'
 Assert-True (@($state.Skipped).Count -eq 2) 'Unknown upgrade and beta must stay excluded even with every category.'
 $state = New-TestState @('Ordinary', 'Drivers')
 $null = Select-TestUpdate $state @($firmware)

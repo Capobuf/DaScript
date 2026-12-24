@@ -6,7 +6,7 @@ $errors = $null
 $source = Join-Path $PSScriptRoot '..\WindowsUpdate.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-foreach ($name in @('Get-BootId', 'Test-BootChanged')) {
+foreach ($name in @('Open-BootHive', 'Get-BootId', 'Test-BootChanged')) {
     $node = $ast.Find({ param($n)
         $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
     }, $false)
@@ -25,35 +25,32 @@ function Assert-Throws {
     throw 'Expected invalid or unavailable boot evidence to be rejected.'
 }
 
-# Real, read-only CIM queries; no worker, update, task or restart is invoked.
-$native = Get-BootId
-Assert-True ($native -match '^cimboot:[1-9]\d+$') 'Native boot identity is missing.'
-Assert-True (-not (Test-BootChanged $native (Get-BootId))) 'Boot identity changed between native queries.'
-
-$script:boot = [DateTime]::new(2026, 1, 1, 8, 0, 0, [DateTimeKind]::Utc)
-$script:cimFailure = $false
-function Get-CimInstance {
-    param($ClassName, $Property, $ErrorAction)
-    if ($script:cimFailure) { throw [UnauthorizedAccessException]::new('CIM unavailable') }
-    [pscustomobject]@{LastBootUpTime=$script:boot}
+# The real functions on a volatile key of this test under HKCU, removed at the end: HKLM is not touched.
+$script:BootHive = [Microsoft.Win32.RegistryHive]::CurrentUser
+$script:BootKey = 'Software\DaScript-tests-' + [Guid]::NewGuid().ToString('N')
+try {
+    $first = Get-BootId
+    Assert-True ($first -match '^boot:[0-9a-f]{32}$') 'Boot identity is missing.'
+    Assert-True (-not (Test-BootChanged $first (Get-BootId))) 'The same boot was treated as a restart.'
+    # Windows drops a volatile key at a full shutdown: without it the boot is a new one.
+    $hive = Open-BootHive
+    try { $hive.DeleteSubKey($script:BootKey) } finally { $hive.Dispose() }
+    $second = Get-BootId
+    Assert-True (Test-BootChanged $first $second) 'A new boot was not detected.'
+    # An unusable value is replaced, never returned.
+    $hive = Open-BootHive
+    try {
+        $key = $hive.OpenSubKey($script:BootKey, $true)
+        try { $key.SetValue('Id', 'not an id') } finally { $key.Dispose() }
+    } finally { $hive.Dispose() }
+    $third = Get-BootId
+    Assert-True ($third -match '^boot:[0-9a-f]{32}$' -and $third -ne $second) 'An invalid stored identity was accepted.'
+    foreach ($value in @('', 'legacy-ticks', 'cimboot:100', 'boot:', 'boot:XYZ', ('boot:' + ('a' * 31)), ('boot:' + ('a' * 33)))) {
+        Assert-Throws { Test-BootChanged $value $first }
+        Assert-Throws { Test-BootChanged $first $value }
+    }
+} finally {
+    $hive = Open-BootHive
+    try { $hive.DeleteSubKey($script:BootKey, $false) } finally { $hive.Dispose() }
 }
-$first = Get-BootId
-Assert-True ($first -eq ('cimboot:' + $script:boot.Ticks)) 'CIM boot identity was not derived from LastBootUpTime.'
-Assert-True (-not (Test-BootChanged $first (Get-BootId))) 'The same boot was treated as a restart.'
-$script:boot = $script:boot.ToLocalTime()
-Assert-True ($first -eq (Get-BootId)) 'Local and UTC representations differed.'
-$script:boot = $script:boot.AddMinutes(5)
-Assert-True (Test-BootChanged $first (Get-BootId)) 'A new boot time was not detected.'
-$script:cimFailure = $true
-Assert-Throws { Get-BootId }
-$script:cimFailure = $false
-foreach ($value in @($null, '', '2026-01-01', [DateTime]::MinValue)) {
-    $script:boot = $value
-    Assert-Throws { Get-BootId }
-}
-foreach ($value in @('', 'legacy-ticks', 'event12:1:100', 'cimboot:0', 'cimboot:-1',
-    'cimboot:01', 'cimboot:9999999999999999999', 'cimboot:3155378976000000000')) {
-    Assert-Throws { Test-BootChanged $value $first }
-    Assert-Throws { Test-BootChanged $first $value }
-}
-Write-Output ("PASS: $script:checks boot identity checks; native read-only CIM and synthetic CIM values/provider failures. No system changes.")
+Write-Output ("PASS: $script:checks boot identity checks (volatile key of this test under HKCU, removed). No system changes.")

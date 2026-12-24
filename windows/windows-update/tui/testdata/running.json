@@ -1,5 +1,5 @@
 {
-    "Version":  7,
+    "Version":  8,
     "RunId":  "0123456789abcdef0123456789abcdef",
     "Status":  "Running",
     "Phase":  "Install",
@@ -49,7 +49,6 @@
     "RebootRequestedUtc":  "",
     "RebootCommitted":  false,
     "ConsecutiveErrors":  0,
-    "LastError":  "",
     "ActiveOperation":  "Install",
     "OperationBootId":  "",
     "OperationStartedUtc":  "",
@@ -64,7 +63,6 @@
     "StopRequested":  false,
     "StopReason":  "",
     "Windows11UpgradeOffered":  false,
-    "Windows11UpgradeStatus":  "NotRequested",
     "Queue":  [
                   {
                       "Id":  "e:1",
